@@ -1,1 +1,10 @@
-{}
+{
+  "description": "A community social network for employees, new hires, and prospective students to connect through shared interests, workplace stories, chat, and interactive activities.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
