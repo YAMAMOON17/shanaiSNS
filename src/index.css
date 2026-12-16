@@ -10,6 +10,9 @@
   --color-ice: #dcebfa;
   --color-canvas: #f5f8fd;
   --color-line: #e3eaf4;
+  --color-on-brand: #ffffff;
+  --color-brand-hover: #194aaa;
+  --color-hero: #10264d;
 }
 
 @layer base {
