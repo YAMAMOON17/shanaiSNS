@@ -1,0 +1,136 @@
+import { randomBytes } from 'node:crypto'
+import type { Where } from 'payload'
+import { digest } from '@/collections/Members'
+import { getMemberPayload, memberAuth } from '@/lib/app-auth'
+import { mailLink } from '@/lib/member-mail'
+import { memberView } from '@/lib/member-records'
+import type { MemberStatus } from '@/lib/member-view'
+import type { User } from '@/payload-types'
+
+const ok = (extra: object = {}) => Response.json({ ok: true, ...extra }, { headers: { 'Cache-Control': 'no-store' } })
+const fail = (error: string, status = 400) => Response.json({ ok: false, error }, { status, headers: { 'Cache-Control': 'no-store' } })
+const validEmail = (email: string) => email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+const memberOperation = { memberOperation: true }
+const inviteLookup = { inviteLookup: true }
+
+export async function POST(request: Request) {
+  if (request.headers.get('x-community-request') !== '1' || request.headers.get('sec-fetch-site') === 'cross-site') return fail('操作を受け付けられません。', 403)
+  const body: unknown = await request.json().catch(() => null)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('入力を確認してください。')
+  const data = body as Record<string, unknown>
+  const str = (key: string) => typeof data[key] === 'string' ? data[key] : ''
+  const action = str('action')
+  const email = str('email').trim().toLowerCase()
+  const name = str('name').trim()
+  const password = str('password')
+  const token = str('token')
+  const strongPassword = () => password.length >= 10 && password.length <= 128 && password === str('confirmation')
+  try {
+    const payload = await getMemberPayload()
+    if (action === 'register') {
+      if (!validEmail(email) || !name || name.length > 80 || !strongPassword() || data.terms !== true || data.privacy !== true) return fail('氏名、メールアドレス、10文字以上のパスワードと同意欄を確認してください。')
+      if (await memberAuth.current()) return fail('すでにログインしています。', 409)
+      await payload.create({ collection: 'users', overrideAccess: false, context: memberOperation, depth: 0, data: { email, password, name, consentAt: new Date().toISOString() } })
+      return ok()
+    }
+    if (action === 'verify') {
+      if (!/^[0-9a-f]{40}$/i.test(token)) return fail('認証リンクが無効です。')
+      await payload.verifyEmail({ collection: 'users', token })
+      return ok()
+    }
+    if (action === 'login') {
+      if (!validEmail(email) || !password || password.length > 128) return fail('メールアドレスとパスワードを確認してください。')
+      const result = await memberAuth.authenticate(email, password)
+      if (!result.token) return fail('ログインできませんでした。', 401)
+      await memberAuth.start(result.token)
+      return ok()
+    }
+    if (action === 'forgot') {
+      if (!validEmail(email)) return fail('メールアドレスを確認してください。')
+      await payload.forgotPassword({ collection: 'users', overrideAccess: false, data: { email } })
+      return ok()
+    }
+    if (action === 'reset') {
+      if (!strongPassword() || token.length < 24 || token.length > 160) return fail('リンクとパスワードを確認してください。')
+      await payload.resetPassword({ collection: 'users', overrideAccess: false, data: { password, token } })
+      return ok()
+    }
+    if (action === 'logout') { await memberAuth.end(); return ok() }
+
+    const user = await memberAuth.current()
+    if (action === 'checkInvite' || action === 'claimInvite') {
+      const code = str('code').trim()
+      if (!/^[a-zA-Z0-9_-]{24,96}$/.test(code)) return fail('招待コードが無効です。人事から届いたコードを確認してください。')
+      if (action === 'claimInvite' && !user) return fail('先にログインしてください。', 401)
+      const { docs: [invite] } = await payload.find({ collection: 'invitations', overrideAccess: false, user, context: inviteLookup, depth: 0, limit: 1, where: { codeDigest: { equals: digest(code) } } })
+      if (!invite) return fail('招待コードが無効です。人事から届いたコードを確認してください。')
+      if (Date.parse(invite.expiresAt) <= Date.now()) return fail('この招待コードは期限切れです。人事に再発行を依頼してください。')
+      const used = await payload.count({ collection: 'invitation-claims', overrideAccess: false, user, context: inviteLookup, where: { invitation: { equals: invite.id } } })
+      if (used.totalDocs) return fail('この招待コードは使用済みです。', 409)
+      if (user && user.email?.toLowerCase() !== invite.recipient) return fail('招待の宛先と、ログイン中のメールアドレスが一致しません。', 403)
+      if (user) {
+        const status = (await memberView(user)).status
+        const rank: Record<MemberStatus, number> = { CANDIDATE: 0, OFFERED: 1, EMPLOYEE: 2 }
+        if (rank[invite.target] <= rank[status]) return fail('現在と同じ、または以前の区分には切り替えられません。', 409)
+        if (action === 'claimInvite') {
+          try {
+            await payload.create({ collection: 'invitation-claims', overrideAccess: false, user, depth: 0, context: { inviteClaim: true }, data: { invitation: invite.id, owner: user.id, target: invite.target, ownerTarget: `${user.id}:${invite.target}` } })
+          } catch {
+            return fail('コードを利用できませんでした。使用済みか、すでに区分が切り替わっている可能性があります。', 409)
+          }
+        }
+      }
+      return ok({ target: invite.target })
+    }
+    if (!user) return fail('ログインしてください。', 401)
+    const update = async (patch: Partial<Pick<User, 'name' | 'bio' | 'onboarded' | 'withdrawnAt' | 'pendingEmail' | 'emailChangeDigest' | 'emailChangeExpires'>> & { password?: string }) => payload.update({
+      collection: 'users', id: user.id, user, overrideAccess: false, depth: 0, context: memberOperation, data: patch,
+    })
+    if (action === 'profile') {
+      const bio = str('bio').trim()
+      if (!name || name.length > 80 || bio.length > 600) return fail('表示名と自己紹介の文字数を確認してください。')
+      await update({ name, bio, onboarded: true })
+      return ok()
+    }
+    if (action === 'withdraw') {
+      await update({ withdrawnAt: new Date().toISOString(), pendingEmail: null, emailChangeDigest: null, emailChangeExpires: null })
+      await memberAuth.end(true)
+      return ok()
+    }
+    if (action === 'password' || action === 'emailStart') {
+      const current = str('current')
+      if (!current || current.length > 128 || !user.email) return fail('現在のパスワードを入力してください。')
+      if (action === 'password' && !strongPassword()) return fail('新しいパスワードを10文字以上で入力し、確認欄と一致させてください。')
+      if (action === 'emailStart' && (!validEmail(email) || email === user.email)) return fail('現在と異なる有効なメールアドレスを入力してください。')
+      const passwordCheck = await memberAuth.authenticate(user.email, current).catch(() => null)
+      if (!passwordCheck?.token) return fail('現在のパスワードが一致しません。', 403)
+      if (action === 'password') {
+        await update({ password })
+        await memberAuth.end(true)
+        return ok()
+      }
+      await memberAuth.revoke(passwordCheck.token)
+      const secret = randomBytes(32).toString('hex')
+      await update({ pendingEmail: email, emailChangeDigest: digest(secret), emailChangeExpires: new Date(Date.now() + 3600000).toISOString() })
+      await payload.sendEmail({ to: email, subject: 'COMMUNITY｜メールアドレス変更の確認', html: `<p><a href="${mailLink('email-confirm', secret)}">メールアドレスの変更を確定する</a></p><p>リンクの有効期限は1時間です。変更を依頼したアカウントでログインしてから開いてください。</p>` })
+      return ok()
+    }
+    if (action === 'emailConfirm') {
+      if (!/^[0-9a-f]{64}$/.test(token)) return fail('確認リンクが無効です。')
+      const where: Where = { id: { equals: user.id }, emailChangeDigest: { equals: digest(token) }, emailChangeExpires: { greater_than: new Date().toISOString() } }
+      const { docs: [owner] } = await payload.find({ collection: 'users', overrideAccess: false, user, context: memberOperation, depth: 0, where, limit: 1 })
+      if (!owner?.pendingEmail) return fail('この確認リンクは無効か、期限切れです。')
+      const { docs } = await payload.update({ collection: 'users', overrideAccess: false, user, context: memberOperation, depth: 0, where, data: { email: owner.pendingEmail, pendingEmail: null, emailChangeDigest: null, emailChangeExpires: null } })
+      if (!docs.length) return fail('メールアドレスを変更できませんでした。')
+      await memberAuth.end(true)
+      return ok()
+    }
+    return fail('操作を確認してください。')
+  } catch (error) {
+    const kind = error instanceof Error ? error.constructor.name : ''
+    if (action === 'login') return fail(kind === 'UnverifiedEmail' ? 'メールが未認証です。認証メールのリンクを開いてください。' : 'ログインできませんでした。入力内容やアカウントの状態を確認してください。', 401)
+    if (action === 'verify' || action === 'reset') return fail('リンクが無効か、すでに使用済みです。', 400)
+    if (action === 'register' && kind === 'ValidationError') return fail('登録できませんでした。入力欄を確認するか、ログインまたはパスワード再設定をお試しください。')
+    return fail('操作を完了できませんでした。時間をおいて再度お試しください。', 503)
+  }
+}
