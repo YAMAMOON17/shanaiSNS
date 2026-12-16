@@ -22,7 +22,7 @@ export async function accountRequest(action: string, values: Record<string, unkn
 }
 
 const titles = {
-  login: ['MEMBER ACCESS', 'おかえりなさい', 'メールアドレスとパスワードでログインしてください。'],
+  login: ['MEMBER ACCESS', <br data-fge-id="fge-82" />, 'メールアドレスとパスワードでログインしてください。'],
   register: ['CREATE ACCOUNT', 'アカウント登録', '選考中の方は招待コードなしで登録できます。'],
   verify: ['EMAIL VERIFICATION', 'メールアドレスの認証', '受信したメールから認証を完了してください。'],
   profile: ['PROFILE SETUP', 'プロフィール設定', '自分らしいプロフィールで、コミュニティをはじめましょう。'],
