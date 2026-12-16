@@ -13,6 +13,15 @@
   --color-on-brand: #ffffff;
   --color-brand-hover: #194aaa;
   --color-hero: #10264d;
+  --color-hero-text: #fff;
+  --color-button: #245bce;
+  --color-nav: #eaf2ff;
+  --color-inverse: #fff;
+  --color-scrim: #101d3677;
+  --color-positive: #1e6640;
+  --color-positive-bg: #e9f7ef;
+  --color-negative: #9a3131;
+  --color-negative-bg: #fff1f1;
 }
 
 @layer base {

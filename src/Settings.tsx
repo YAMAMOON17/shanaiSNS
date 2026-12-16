@@ -81,10 +81,19 @@ export function visualStyle(prefs: Preferences, systemDark: boolean): CSSPropert
     '--color-canvas': dark ? '#111723' : p.canvas,
     '--color-white': dark ? '#1c2533' : '#ffffff',
     '--color-ice': dark ? `color-mix(in srgb, ${p.bright} 17%, #1c2533)` : p.tint,
-    '--color-line': dark ? '#374557' : '#e3eaf4',
+    '--color-line': dark ? `color-mix(in srgb, ${p.bright} 23%, #1c2533)` : `color-mix(in srgb, ${p.main} 13%, white)`,
     '--color-sky': p.accent,
     '--color-on-brand': dark ? '#142032' : '#ffffff',
     '--color-hero': p.dark,
+    '--color-hero-text': '#ffffff',
+    '--color-button': dark ? p.bright : p.main,
+    '--color-nav': dark ? `color-mix(in srgb, ${p.bright} 21%, #1c2533)` : p.tint,
+    '--color-inverse': dark ? '#101d36' : '#ffffff',
+    '--color-scrim': dark ? '#050810a8' : '#101d3677',
+    '--color-positive': dark ? '#a5edbd' : '#1e6640',
+    '--color-positive-bg': dark ? '#183a2b' : '#e9f7ef',
+    '--color-negative': dark ? '#ffb9b9' : '#9a3131',
+    '--color-negative-bg': dark ? '#48282f' : '#fff1f1',
     '--color-brand-hover': dark ? `color-mix(in srgb, ${p.bright} 85%, white)` : `color-mix(in srgb, ${p.main} 88%, black)`,
     '--text-xs': `${12 + large}px`, '--text-sm': `${14 + large}px`, '--text-base': `${16 + large}px`,
     '--text-lg': `${18 + large}px`, '--text-xl': `${20 + large}px`,
@@ -127,7 +136,7 @@ export function SettingIcon({ name = 'gear', size = 20 }: { name?: string; size?
 }
 const card = 'rounded-2xl border border-line bg-white'
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-white px-3.5 text-sm font-bold text-blue hover:bg-ice'
-const solid = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue px-4 text-sm font-extrabold text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-ice disabled:text-muted'
+const solid = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-button px-4 text-sm font-extrabold text-on-brand hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-ice disabled:text-muted'
 const select = 'min-h-11 rounded-xl border border-line bg-canvas px-3 text-sm font-bold text-ink'
 const entries = <T extends Record<string, string>>(value: T) => Object.entries(value) as [keyof T, string][]
 function Artwork() {
@@ -163,7 +172,7 @@ function OptionRow<T extends string>({ label, values, value, change }: { label: 
 function Toggle({ label, detail, value, update }: { label: string; detail: string; value: boolean; update: (v: boolean) => void }) {
   return <label className="flex min-h-14 cursor-pointer items-center justify-between gap-3 py-2"><span><span className="block text-sm font-extrabold">{label}</span><span className="mt-1 block text-sm text-muted">{detail}</span></span><input type="checkbox" role="switch" checked={value} onChange={e => update(e.target.checked)} className="peer sr-only"/><span aria-hidden="true" className="relative h-6 w-11 shrink-0 rounded-full bg-muted after:absolute after:top-1 after:left-1 after:size-4 after:rounded-full after:bg-[#fff] peer-checked:bg-blue peer-checked:after:translate-x-5 peer-checked:after:bg-on-brand peer-focus-visible:outline-2 peer-focus-visible:outline-offset-3"/></label>
 }
-async function imageData(file: File) {
+export async function imageData(file: File) {
   if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) throw Error('JPEG・PNG・WebP（10MB以下）を選択してください。')
   const src = URL.createObjectURL(file)
   try {
@@ -211,10 +220,11 @@ export default function Settings({ detail, saved, draft, setDraft, systemDark, o
   return <div className="grid gap-5">
     <header><a href="#settings" className="mb-2 inline-flex min-h-11 items-center gap-2 text-sm font-bold text-blue hover:underline"><SettingIcon name="back" size={17}/> 設定一覧</a><p className="text-xs font-extrabold tracking-[.2em] text-blue">SETTINGS / {section.id.toUpperCase()}</p><h1 className="mt-2 text-[26px] leading-tight font-extrabold tracking-tight sm:text-[34px]">{section.title}</h1><p className="mt-2 text-sm leading-6 text-muted">{section.desc}</p></header>
     {(detail === 'theme' || detail === 'display') && <>
+      {saveBar(() => { readVersion.current++; setBusy(false); setImageError(''); setDraft(prev => detail === 'theme' ? { ...prev, theme: defaults.theme, background: defaults.background, image: '', mode: defaults.mode } : { ...prev, size: defaults.size, density: defaults.density, mode: defaults.mode }) })}
       <div className="grid min-w-0 items-start gap-4 min-[1220px]:grid-cols-[minmax(0,1fr)_minmax(280px,.59fr)]">
         <div className="grid min-w-0 gap-4">
           {detail === 'theme' ? <>
-            <Panel index="01" title="カラーテーマ" desc="メインカラーとアクセントの組み合わせを選びます。">
+            <Panel index="01" title="カラーテーマ" desc="色を選ぶとプレビューが変わります。「適用する」で、すべての画面に反映します。">
               <fieldset className="grid grid-cols-2 gap-2.5 sm:grid-cols-3"><legend className="sr-only">カラーテーマ</legend>{(Object.keys(palettes) as Preferences['theme'][]).map(id => { const p = palettes[id]; return <label key={id} className={`relative min-w-0 cursor-pointer overflow-hidden rounded-xl border p-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 ${draft.theme === id ? 'border-blue bg-ice text-blue' : 'border-line bg-white'}`}><input type="radio" className="sr-only" name="palette" checked={draft.theme === id} onChange={() => update('theme', id)}/><span className="relative flex h-14 overflow-hidden rounded-lg" aria-hidden="true"><span className="w-1/2" style={{ background: p.main }}/><span className="w-1/4" style={{ background: p.accent }}/><span className="w-1/4" style={{ background: p.canvas }}/>{draft.theme === id && <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-blue text-on-brand"><SettingIcon name="check" size={15}/></span>}</span><strong className="mt-2 block text-sm break-words">{p.label}</strong><span className="mt-0.5 block text-xs leading-relaxed text-muted">{p.ja}</span></label> })}</fieldset>
             </Panel>
             <Panel index="02" title="背景デザイン" desc="カードの外側の背景を変更します。">
@@ -230,14 +240,13 @@ export default function Settings({ detail, saved, draft, setDraft, systemDark, o
         </div>
         <Preview prefs={draft} systemDark={systemDark}/>
       </div>
-      {saveBar(() => { readVersion.current++; setBusy(false); setImageError(''); setDraft(prev => detail === 'theme' ? { ...prev, theme: defaults.theme, background: defaults.background, image: '', mode: defaults.mode } : { ...prev, size: defaults.size, density: defaults.density, mode: defaults.mode }) })}
     </>}
-    {detail === 'account' && <section className={`${card} flex flex-wrap items-center gap-4 p-5`}><img src="/media/avatar-44.jpg" alt="" className="size-14 rounded-full bg-ice object-cover"/><div className="min-w-0 flex-1"><h2 className="text-lg font-extrabold">{user.name}</h2><p className="text-sm text-muted">{user.role} · デモアカウント</p></div><button className={button} onClick={onEdit}>プロフィールを編集 <SettingIcon name="arrow" size={16}/></button></section>}
+    {detail === 'account' && <><section className={`${card} flex flex-wrap items-center gap-4 p-5`}><img src="/media/avatar-44.jpg" alt="" className="size-14 rounded-full bg-ice object-cover"/><div className="min-w-0 flex-1"><h2 className="text-lg font-extrabold">{user.name}</h2><p className="text-sm text-muted">{user.role} · デモアカウント</p></div><button className={button} onClick={onEdit}>プロフィールを編集 <SettingIcon name="arrow" size={16}/></button></section><Panel index="02" title="人事操作デモ" desc="本番の管理画面ではありません。ステータス変更と質問の掲載確認を、このアカウントだけで試せます。"><a className={button} href="#journey">運用シミュレーションを開く <SettingIcon name="arrow" size={16}/></a></Panel></>}
     {detail === 'notifications' && <><Panel index="01" title="アプリ内の通知" desc="オフにしても、お知らせやチャット自体は確認できます。"><div className="divide-y divide-line"><Toggle label="お知らせの未読バッジ" detail="ヘッダーのベルに未読を表示します。" value={draft.noticeBadges} update={v => update('noticeBadges', v)}/><Toggle label="メッセージの未読バッジ" detail="メインナビゲーションとチャット一覧に表示します。" value={draft.chatBadges} update={v => update('chatBadges', v)}/></div></Panel>{saveBar(() => setDraft(p => ({ ...p, noticeBadges: defaults.noticeBadges, chatBadges: defaults.chatBadges })))}</>}
     {detail === 'privacy' && <><Panel index="01" title="プロフィールと投稿" desc="このデモで確認できる表示と初期値を調整します。"><Toggle label="名前検索にプロフィールを表示" detail="オフにすると、このデモのユーザー検索から自分が除外されます。" value={draft.discoverable} update={v => update('discoverable', v)}/><label className="mt-3 grid max-w-sm gap-2 text-sm font-bold">新規投稿の既定の公開範囲<select className={select} value={draft.scope} onChange={e => update('scope', e.target.value as Preferences['scope'])}><option>全体公開</option><option>部署内</option><option>同期内</option></select></label><p className="mt-4 text-sm leading-6 text-muted">本番の認証・アクセス制御は接続されていません。実際の個人情報やパスワードは入力しないでください。</p></Panel>{saveBar(() => setDraft(p => ({ ...p, discoverable: defaults.discoverable, scope: defaults.scope })))}</>}
     {detail === 'help' && <Panel index="01" title="よくある質問" desc="設定やデモの使い方を確認できます。"><div className="divide-y divide-line">{[['設定はどこに保存されますか？','適用した設定は、このブラウザのデモアカウントに保存されます。他の端末とは同期しません。'],['テーマを元に戻すには？','テーマ詳細の「初期設定に戻す」でプレビューを戻し、「適用する」で保存してください。'],['表示できない画像があります','カスタム背景には10MB以下のJPEG、PNG、WebPを使用してください。']].map(([q, a]) => <details key={q}><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 py-2 text-sm font-extrabold">{q}<SettingIcon name="help" size={16}/></summary><p className="pb-3 text-sm leading-6 text-muted">{a}</p></details>)}</div><button className={`${button} mt-4`} onClick={onContact}>人事担当者とのデモチャットを開く <SettingIcon name="arrow" size={16}/></button></Panel>}
     {detail === 'legal' && <div className="grid gap-4 md:grid-cols-2"><Panel index="01" title="利用規約" desc="プロトタイプ用の案内です。"><p className="text-sm leading-7 text-muted">このアプリは操作検証用のデモです。投稿・チャットは外部に送信されません。機密情報や、本人の同意のない個人情報は入力しないでください。</p></Panel><Panel index="02" title="プライバシーポリシー" desc="デモでのデータの取り扱いです。"><p className="text-sm leading-7 text-muted">適用した表示・通知設定とカスタム背景画像は、このブラウザ内に保存されます。背景画像をサーバーにアップロードすることはありません。「退会の操作を試す」から保存済みの設定を削除できます。</p></Panel></div>}
     {detail === 'session' && <Panel index="01" title="セッションの管理" desc="本番のアカウントには影響しません。"><div className="flex flex-wrap gap-2"><button className={button} onClick={() => setConfirmation('logout')}>デモからログアウト</button><button className={`${button} text-ink`} onClick={() => setConfirmation('leave')}>退会の操作を試す</button></div></Panel>}
-    <dialog ref={confirm} aria-labelledby="settings-confirm-title" onClose={() => setConfirmation('')} className="fixed inset-0 m-auto w-[min(92vw,430px)] rounded-2xl border border-line bg-white p-5 text-ink shadow-xl backdrop:bg-[#101d3677]"><h2 id="settings-confirm-title" className="text-lg font-extrabold">{confirmation === 'leave' ? '保存済みの設定を削除しますか？' : 'デモからログアウトしますか？'}</h2><p className="my-3 text-sm leading-6 text-muted">{confirmation === 'leave' ? 'このブラウザのデモ設定が削除され、デモを終了します。実際のアカウントは削除されません。' : '適用済みの設定は保持されます。デモにはいつでも戻れます。'}</p><div className="flex justify-end gap-2"><button autoFocus className={button} onClick={() => confirm.current?.close()}>キャンセル</button><button className={solid} onClick={() => { confirm.current?.close(); onSessionEnd(confirmation === 'leave') }}>続ける</button></div></dialog>
+    <dialog ref={confirm} aria-labelledby="settings-confirm-title" onClose={() => setConfirmation('')} className="fixed inset-0 m-auto w-[min(92vw,430px)] rounded-2xl border border-line bg-white p-5 text-ink shadow-xl backdrop:bg-scrim"><h2 id="settings-confirm-title" className="text-lg font-extrabold">{confirmation === 'leave' ? '保存済みの設定を削除しますか？' : 'デモからログアウトしますか？'}</h2><p className="my-3 text-sm leading-6 text-muted">{confirmation === 'leave' ? 'このブラウザのデモ設定が削除され、デモを終了します。実際のアカウントは削除されません。' : '適用済みの設定は保持されます。デモにはいつでも戻れます。'}</p><div className="flex justify-end gap-2"><button autoFocus className={button} onClick={() => confirm.current?.close()}>キャンセル</button><button className={solid} onClick={() => { confirm.current?.close(); onSessionEnd(confirmation === 'leave') }}>続ける</button></div></dialog>
   </div>
 }
