@@ -9,6 +9,7 @@ import { Folders } from './collections/Folders'
 import { Tags } from './collections/Tags'
 import { Users, Invitations, InvitationClaims } from './collections/Members'
 import { memberMail } from './lib/member-mail'
+import { Cohorts, Communities, CommunityAffiliations, CommunityMembers, Departments } from './collections/Community'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -32,7 +33,7 @@ export default buildFigmaConfig({
     fallbackLanguage: 'ja',
     supportedLanguages: { 'ja': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Invitations, InvitationClaims],
+  collections: [Admins, Media, Folders, Tags, Users, Invitations, InvitationClaims, Departments, Cohorts, Communities, CommunityAffiliations, CommunityMembers],
   email: memberMail,
   typescript: {
     outputFile: path.resolve(dirname, 'payload-types.ts'),

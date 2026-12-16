@@ -4,10 +4,12 @@ import Image from 'next/image'
 import Settings, { imageData, SettingIcon } from './Settings'
 import type { Preferences } from './Settings'
 import { ThemeProvider, useTheme } from './Theme'
-import { ActivityAccount, allowsGroup, candidateGroups, cohortYear, FavoriteButton, isCandidateGroup, isCohortGroup, isEmployee, JourneyAdmin, JourneyLinks, QuestionBox, statuses, StoryView, useAccountState, useQuestions } from './Journey'
+import { ActivityAccount, candidateGroups, cohortYear, FavoriteButton, isCandidateGroup, isCohortGroup, isEmployee, JourneyAdmin, JourneyLinks, QuestionBox, statuses, StoryView, useAccountState, useQuestions } from './Journey'
 import type { Employee } from './Journey'
 import type { MemberView } from '@/lib/member-view'
 import { accountRequest } from './Account'
+import type { CommunityView } from '@/lib/community-view'
+import { updateMembership, useCommunityDirectory, useCommunityRoster } from './use-community-directory'
 
 const brand = { name: 'COMMUNITY', caption: '社内コミュニティ' }
 const paths = {
@@ -36,23 +38,8 @@ const media = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit
 const cafe = '/media/cafe.jpg'
 const mountain = media('photo-1472396961693-142e6e269027')
 const team = media('photo-1522071820081-009f0129c71c')
-const communities = [
-  { id: 'cafe', name: 'カフェ巡り部', type: '趣味', image: cafe, members: 48, desc: 'お気に入りの一杯や、また行きたいお店をシェア。', latest: '静かな週末と、お気に入りの一杯。', icon: 'コ' },
-  { id: 'outdoor', name: 'アウトドア部', type: '趣味', image: mountain, members: 36, desc: '山、キャンプ、街歩き。外で過ごす時間を楽しむ仲間の場所。', latest: '次はどの山に行きたい？', icon: '山' },
-  { id: '2027', name: '2027年入社組', type: '同期', image: team, members: 24, desc: '同じ年に入社する仲間と、入社前の気持ちや日々の話を。', latest: 'はじめまして。自己紹介はこちら！', icon: '27' },
-  ...[
-    ['tech', '技術系コミュニティ', '部署', team, 'エンジニアのちょっとした学びを共有。', '技'],
-    ['sales', '営業系コミュニティ', '部署', team, 'お客様との仕事で見つけた工夫をシェア。', '営'],
-    ['admin', '管理系コミュニティ', '部署', team, '組織を支える仲間とゆるくつながる。', '管'],
-    ['2028', '2028年入社組', '同期', team, 'これから始まる同期のつながり。', '28'],
-    ['travel', '旅好きの会', '趣味', mountain, '次の旅先や思い出の写真をシェア。', '旅'],
-    ['film', '映画の会', '趣味', media('photo-1489599849927-2ee91cede3ba'), '観終わった映画の感想を語り合う場所。', '映'],
-    ['sport', 'スポーツ部', '趣味', media('photo-1530549387789-4c1017266635'), '観るのも、体を動かすのも好きな人へ。', '運'],
-    ['game', 'ゲーム部', '趣味', media('photo-1511512578047-dfb367046420'), '最近遊んでいるゲームやおすすめを共有。', '遊'],
-  ].map(([id, name, type, image, desc, icon], i) => ({ id, name, type, image, desc, icon, members: 15 + i * 3, latest: 'みなさんのおすすめを教えてください！' })),
-  ...candidateGroups.map((g, i) => ({ ...g, type: '選考者専用', image: ['/media/employee-story.jpg', cafe, team, team][i] })),
-]
-type Group = typeof communities[number]
+const kindLabels = { candidate: '選考者専用', offered: '内定者向け', cohort: '同期', department: '部署', hobby: '趣味' }
+type Group = CommunityView & { type: string; desc: string; image: string; icon: string }
 type Scope = '全体公開' | '部署内' | '同期内' | '参加コミュニティ内' | '自分のみ'
 type Post = { id: string; person: PersonId; text: string; image?: string; alt?: string; group?: string; topic?: boolean; scope: Scope; date: number; likes: number; anonymous?: boolean; department?: string; year?: string; comments: { person: PersonId; text: string; anonymous?: boolean }[] }
 const now = Date.now()
@@ -141,13 +128,17 @@ function CommunityApp({ member }: { member: MemberView }) {
   const [route, setRoute] = useState(() => location.hash.slice(1) || 'home')
   const [pageRaw, detail] = route.split('/')
   const page: Page = ['settings', 'stories', 'questions', 'journey'].includes(pageRaw) || menus.some(item => item.id === pageRaw) ? pageRaw as Page : 'home'
+  const communityData = useCommunityDirectory(route)
+  const [working, setWorking] = useState('')
+  const communities: Group[] = communityData.view.groups.map(g => ({ ...g, id: `live-${g.id}`, type: kindLabels[g.kind], desc: g.description, image: g.cover, icon: Array.from(g.name)[0] ?? '交' }))
   const group = page === 'community' ? communities.find(g => g.id === detail) : undefined
+  const { roster, page: rosterPage, setPage: setRosterPage } = useCommunityRoster(group?.membership === 'active' ? group.slug : undefined, communityData.view)
   const status = member.status
   const candidate = status === 'CANDIDATE'
   const employee = status === 'EMPLOYEE'
   const [favorites, setFavorites] = useAccountState<Employee[]>('favorites', [])
   const [questionList, setQuestions] = useQuestions()
-  const canAccess = (g: Group) => allowsGroup(status, g.id)
+  const canAccess = (g: Group) => communities.some(item => item.id === g.id)
   const canProfile = (id: PersonId) => id !== 'nickname' && (id !== 'haru' || !candidate)
   const profile: PersonId = page === 'me' && detail && Object.hasOwn(people, detail) ? detail as PersonId : 'me'
   useEffect(() => {
@@ -164,7 +155,7 @@ function CommunityApp({ member }: { member: MemberView }) {
   const [liked, setLiked] = useAccountState<string[]>('liked', [])
   const [saved, setSaved] = useAccountState<string[]>('saved', [])
   const [follow, setFollow] = useAccountState<PersonId[]>('following', ['aoi'])
-  const [joined, setJoined] = useAccountState<string[]>('memberships', [])
+  const joined = communities.filter(g => g.membership === 'active').map(g => g.id)
   const [tab, setTab] = useState('すべて')
   const [category, setCategory] = useState('すべて')
   const [groupTab, setGroupTab] = useState('投稿')
@@ -187,7 +178,7 @@ function CommunityApp({ member }: { member: MemberView }) {
   const [aiCategory, setAiCategory] = useState('すべて')
   const [flash, setFlash] = useState('')
   const flashTimer = useRef<number>(undefined)
-  const peopleInfo = (id: PersonId) => id === 'me' ? { ...myProfile, role: employee ? myProfile.role : `${statuses[status]}${candidate ? '' : ` · ${cohortYear}年入社予定`}` } : !canProfile(id) && id !== 'nickname' ? { ...people.nickname, name: 'コミュニティメンバー' } : people[id]
+  const peopleInfo = (id: PersonId) => id === 'me' ? { ...myProfile, role: employee ? myProfile.role : statuses[status] } : !canProfile(id) && id !== 'nickname' ? { ...people.nickname, name: 'コミュニティメンバー' } : people[id]
   const toggle = <T,>(list: T[], item: T) => list.includes(item) ? list.filter(x => x !== item) : [...list, item]
   function toast(message: string) { setFlash(message); window.clearTimeout(flashTimer.current); flashTimer.current = window.setTimeout(() => setFlash(''), 3000) }
   useEffect(() => {
@@ -208,7 +199,23 @@ function CommunityApp({ member }: { member: MemberView }) {
   }
   function groupGo(id: string) { setGroupTab('投稿'); go(`community/${id}`) }
   function personGo(id: PersonId) { if (!canProfile(id)) return; setProfileTab('投稿'); go(id === 'me' ? 'me' : `me/${id}`) }
-  function changeJoin(id: string) { if (!allowsGroup(status, id)) return; setJoined(old => toggle(old, id)); toast(joined.includes(id) ? 'コミュニティから退出しました' : 'コミュニティに参加しました') }
+  async function changeJoin(g?: Group, invitation?: string) {
+    if ((!g && !invitation) || working) return
+    setWorking(g?.id ?? invitation!)
+    try {
+      const result = await updateMembership(g ? { slug: g.slug, action: g.membership === 'active' || g.membership === 'pending' ? 'leave' : 'join' } : { action: 'join', invitation })
+      await communityData.refresh()
+      toast(result.membership === 'pending' ? '参加を申請しました' : result.membership === 'left' ? '参加状態を取り消しました' : 'コミュニティに参加しました')
+    } catch (error) { toast(error instanceof Error ? error.message : '参加状態を変更できませんでした。') }
+    finally { setWorking('') }
+  }
+  function groupAction(g: Group) {
+    const active = g.membership === 'active', pending = g.membership === 'pending'
+    const inviteOnly = g.joinMode === 'invite' && g.membership !== 'invited'
+    return <button className={active || pending || inviteOnly ? outline : primary} disabled={!!working || (!active && !pending && inviteOnly)} onClick={() => void changeJoin(g)}>
+      {working === g.id ? '処理中…' : active ? '参加中 · 退出' : pending ? '承認待ち · 申請取消' : g.membership === 'invited' ? '招待を承諾' : inviteOnly ? '招待制' : g.joinMode === 'approval' ? g.membership === 'rejected' ? '不承認 · 再申請' : '参加を申請' : '参加する'}
+    </button>
+  }
   function favorite(id: Employee) { setFavorites(old => toggle(old, id)); toast(favorites.includes(id) ? 'お気に入りから外しました' : '自分だけのお気に入りに保存しました') }
   function openChat(id: PersonId) { if (!employee) return; setChatPerson(id); setUnread(old => old.filter(p => p !== id)); setChatOpen(true); go('chat') }
   function compose(topic = false, g?: Group) {
@@ -218,23 +225,23 @@ function CommunityApp({ member }: { member: MemberView }) {
     setModal('compose')
   }
   function postScopes(groupId: string): Scope[] {
-    if (isCandidateGroup(groupId)) return ['参加コミュニティ内', '自分のみ']
-    if (isCohortGroup(groupId)) return ['参加コミュニティ内', '同期内', '自分のみ']
+    if (groupId) return communities.some(g => g.id === groupId) ? ['参加コミュニティ内', '自分のみ'] : []
     if (!employee) return []
     return groupId ? ['参加コミュニティ内', '全体公開', '部署内', '同期内', '自分のみ'] : ['全体公開', '部署内', '同期内', '自分のみ']
   }
   function addPost(e: FormEvent) {
     e.preventDefault()
-    if ((!composer.text.trim() && !composer.image) || !postScopes(composer.group).includes(composer.scope) || (composer.group && (!joined.includes(composer.group) || !allowsGroup(status, composer.group)))) return
-    setPosts(old => [{ ...composer, id: crypto.randomUUID(), text: composer.text.trim(), person: 'me', anonymous: isCandidateGroup(composer.group), department: composer.scope === '部署内' ? myProfile.role : undefined, year: composer.scope === '同期内' ? cohortYear : undefined, date: Date.now(), likes: 0, comments: [] }, ...old])
+    if ((!composer.text.trim() && !composer.image) || !postScopes(composer.group).includes(composer.scope) || (composer.group && !joined.includes(composer.group))) return
+    setPosts(old => [{ ...composer, id: crypto.randomUUID(), text: composer.text.trim(), person: 'me', anonymous: communities.find(g => g.id === composer.group)?.kind === 'candidate', department: composer.scope === '部署内' ? myProfile.role : undefined, year: composer.scope === '同期内' ? cohortYear : undefined, date: Date.now(), likes: 0, comments: [] }, ...old])
     setModal(null)
     if (composer.group) { setGroupTab(composer.topic ? 'お題の回答' : '投稿'); go(`community/${composer.group}`) } else if (composer.scope === '全体公開') { setTab(composer.topic ? 'お題の回答' : 'すべて'); go('home') } else { personGo('me') }
     toast(composer.scope === '自分のみ' ? '自分だけに見える投稿を保存しました' : composer.topic ? 'お題への回答をシェアしました' : '投稿しました')
   }
   const canSee = (p: Post) => {
+    if (p.group?.startsWith('live-')) return joined.includes(p.group) && (p.scope !== '自分のみ' || p.person === 'me')
     if (p.scope === '自分のみ') return p.person === 'me'
     if (p.scope === '全体公開' && !(p.group && (isCandidateGroup(p.group) || isCohortGroup(p.group)))) return true
-    if (p.group && !allowsGroup(status, p.group)) return false
+    if (p.group) return false
     if (p.scope === '参加コミュニティ内') return !!p.group && joined.includes(p.group)
     if (p.scope === '部署内') return employee && (p.department ?? peopleInfo(p.person).role) === myProfile.role
     return p.scope === '同期内' && !candidate && p.year === cohortYear && (!p.group || joined.includes(p.group))
@@ -243,12 +250,13 @@ function CommunityApp({ member }: { member: MemberView }) {
   const homePosts = visiblePosts.filter(p => (p.scope === '全体公開' || (tab === 'コミュニティ' && p.scope === '参加コミュニティ内' && p.group && joined.includes(p.group))) && (tab === 'すべて' || (tab === 'フォロー中' && follow.includes(p.person)) || (tab === 'コミュニティ' && p.group) || (tab === 'お題の回答' && p.topic && p.scope === '全体公開')))
   const notices = [candidate ? 'オンライン座談会のお知らせ' : employee ? '今月の交流ランチのお知らせ' : '内定者向け：入社前交流会のお知らせ', 'はじめての方へ：コミュニティの使い方']
   const [noticeIndex, setNoticeIndex] = useState(0)
-  const cardList = (items: Post[], inDetail = false) => items.length ? <div className="grid gap-[var(--feed-gap)]">{items.map(p => <PostCard key={p.id} post={p} info={peopleInfo} canProfile={canProfile} detail={inDetail} liked={liked.includes(p.id)} saved={saved.includes(p.id)} onLike={() => setLiked(old => toggle(old, p.id))} onSave={() => setSaved(old => toggle(old, p.id))} onPerson={id => { setModal(null); personGo(id) }} onGroup={id => { setModal(null); groupGo(id) }} onOpen={() => { setSelectedPost(p.id); setModal('post') }} onCommentPermitted={p.scope !== '自分のみ' && (employee || !!(p.group && allowsGroup(status, p.group) && joined.includes(p.group)))} onComment={text => setPosts(old => old.map(item => item.id === p.id ? { ...item, comments: [...item.comments, { person: 'me', text, anonymous: !!p.group && isCandidateGroup(p.group) }] } : item))} />)}</div> : <Empty>表示できる投稿はまだありません。参加状況や公開範囲をご確認ください。</Empty>
+  const cardList = (items: Post[], inDetail = false) => items.length ? <div className="grid gap-[var(--feed-gap)]">{items.map(p => <PostCard key={p.id} post={p} group={communities.find(g => g.id === p.group)} info={peopleInfo} canProfile={canProfile} detail={inDetail} liked={liked.includes(p.id)} saved={saved.includes(p.id)} onLike={() => setLiked(old => toggle(old, p.id))} onSave={() => setSaved(old => toggle(old, p.id))} onPerson={id => { setModal(null); personGo(id) }} onGroup={id => { setModal(null); groupGo(id) }} onOpen={() => { setSelectedPost(p.id); setModal('post') }} onCommentPermitted={p.scope !== '自分のみ' && (employee || !!(p.group && joined.includes(p.group)))} onComment={text => setPosts(old => old.map(item => item.id === p.id ? { ...item, comments: [...item.comments, { person: 'me', text, anonymous: !!p.anonymous }] } : item))} />)}</div> : <Empty>表示できる投稿はまだありません。参加状況や公開範囲をご確認ください。</Empty>
   function tabs(items: string[], active: string, select: (value: string) => void) {
     return <div className="flex flex-wrap gap-x-3 border-b border-line sm:gap-x-6" aria-label="表示の切り替え">{items.map(item => <button key={item} aria-pressed={active === item} onClick={() => select(item)} className={`min-h-11 border-b-2 px-1 text-sm font-bold ${active === item ? 'border-blue text-blue' : 'border-transparent text-muted hover:text-blue'}`}>{item}</button>)}</div>
   }
   const followButton = (id: PersonId, tiny = false) => <button aria-label={`${peopleInfo(id).name}を${follow.includes(id) ? 'フォロー解除' : 'フォロー'}`} aria-pressed={follow.includes(id)} onClick={() => setFollow(old => toggle(old, id))} className={tiny ? `grid size-11 shrink-0 place-items-center rounded-xl ${follow.includes(id) ? 'bg-ice text-blue' : 'border border-line text-blue hover:bg-ice'}` : follow.includes(id) ? outline : primary}><Icon name={follow.includes(id) ? 'check' : 'plus'} size={17}/>{!tiny && (follow.includes(id) ? 'フォロー中' : 'フォローする')}</button>
-  const groupCard = (g: Group) => <article key={g.id} className={`${panel} overflow-hidden`}><button onClick={() => groupGo(g.id)} className="block w-full text-left"><Photo key={g.image} src={g.image} alt={g.name} className="h-36 w-full"/><div className="px-4 pt-4"><span className="rounded-full bg-ice px-2.5 py-1 text-xs font-bold text-blue">{g.type}</span><h2 className="mt-2 text-lg font-extrabold">{g.name}</h2></div></button><div className="px-4 pb-4"><p className="mt-1 text-sm leading-6 text-muted">{g.desc}</p><p className="my-3 rounded-lg bg-canvas p-2.5 text-sm text-muted"><b className="text-ink">最近の投稿</b><br/>{visiblePosts.find(p => p.group === g.id && p.text)?.text.split('\n')[0] || g.latest}</p><div className="flex flex-wrap items-center justify-between gap-2"><span className="flex items-center gap-1 text-sm text-muted"><Icon name="users" size={16}/>{g.members + Number(joined.includes(g.id))}人</span><button className={joined.includes(g.id) ? outline : primary} aria-pressed={joined.includes(g.id)} onClick={() => changeJoin(g.id)}>{joined.includes(g.id) ? '参加中 · 退出' : '参加する'}</button></div></div></article>
+  const groupCover = (g: Group, height: string) => g.image ? <Photo key={g.image} src={g.image} alt={g.name} className={`${height} w-full`}/> : <div className={`${height} grid place-items-center bg-ice text-blue`} aria-hidden="true"><Icon name="users" size={36}/></div>
+  const groupCard = (g: Group) => <article key={g.id} className={`${panel} overflow-hidden`}><button onClick={() => groupGo(g.id)} className="block w-full text-left">{groupCover(g, 'h-36')}<div className="px-4 pt-4"><span className="rounded-full bg-ice px-2.5 py-1 text-xs font-bold text-blue">{g.type}</span><h2 className="mt-2 text-lg font-extrabold">{g.name}</h2></div></button><div className="px-4 pb-4"><p className="mt-1 text-sm leading-6 text-muted">{g.desc}</p><div className="mt-3 flex flex-wrap items-center justify-end gap-2">{groupAction(g)}</div></div></article>
   function activities(g?: Group) {
     const key = g?.id || 'home', voted = votes[key], answered = answers[key]
     const choices = g ? ['読む・見るだけ', '話題にひとこと', '写真をシェア'] : ['外に出かけたい', '家でのんびり']
@@ -270,8 +278,7 @@ function CommunityApp({ member }: { member: MemberView }) {
   const settingsEntry = (mobile = false) => <a href="#settings" aria-label="設定" aria-current={page === 'settings' ? 'page' : undefined} className={mobile ? `${iconButton} lg:hidden ${page === 'settings' ? 'bg-nav text-blue' : ''}` : `mx-4 mb-2 flex min-h-11 items-center gap-3 rounded-xl px-3.5 text-sm font-extrabold ${page === 'settings' ? 'bg-nav text-blue' : 'text-muted hover:bg-canvas hover:text-blue'}`}><SettingIcon size={20}/>{!mobile && '設定'}</a>
   const candidateDirectory = detail === 'candidates'
   const cohortDirectory = detail === 'cohorts'
-  const directory = communities.filter(g => candidateDirectory ? isCandidateGroup(g.id) && canAccess(g) : cohortDirectory ? !candidate && isCohortGroup(g.id) : canAccess(g) && (category === 'すべて' || g.type === category || (category === '参加中' && joined.includes(g.id))))
-  const groupMembers: PersonId[] = group && !isCandidateGroup(group.id) ? [...(joined.includes(group.id) ? ['me' as const] : []), ...(isCohortGroup(group.id) ? ['haru' as const] : ['aoi' as const, 'ren' as const])] : []
+  const directory = communities.filter(g => candidateDirectory ? g.kind === 'candidate' : cohortDirectory ? g.kind === 'cohort' : category === 'すべて' || g.type === category || (category === '参加中' && joined.includes(g.id)))
   return <div>
     <a href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus() }} className="sr-only focus:not-sr-only focus:fixed focus:z-[70] focus:rounded-lg focus:bg-white focus:p-3">本文へ移動</a>
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[226px] flex-col border-r border-line bg-white lg:flex">
@@ -306,19 +313,18 @@ function CommunityApp({ member }: { member: MemberView }) {
         </div>
       </>}
       {page === 'community' && (group ? <>
-        <button onClick={() => go(isCandidateGroup(group.id) ? 'community/candidates' : isCohortGroup(group.id) ? 'community/cohorts' : 'community')} className="mb-3 flex min-h-11 items-center gap-2 text-sm font-bold text-blue"><Icon name="back" size={17}/> コミュニティ一覧</button>
-        {!canAccess(group) ? <Empty>このコミュニティは現在のステータス・入社年度では利用できません。投稿やメンバー情報は表示されません。</Empty> : <>
-        <div className={`${panel} mb-5 overflow-hidden`}><Photo key={group.image} src={group.image} alt={group.name} className="h-40 w-full sm:h-56"/><div className="p-5 sm:p-6"><Heading eyebrow={`COMMUNITY / ${group.type}`} title={group.name} desc={group.desc} action={<button className={joined.includes(group.id) ? outline : primary} aria-pressed={joined.includes(group.id)} onClick={() => changeJoin(group.id)}>{joined.includes(group.id) ? '参加中 · 退出' : '参加する'}</button>}/><p className="flex items-center gap-2 text-sm text-muted"><Icon name="users" size={18}/>{group.members + Number(joined.includes(group.id))}人のメンバー</p>{isCandidateGroup(group.id) && <p className="mt-3 rounded-xl bg-ice p-3 text-sm leading-6 text-blue">候補者の氏名やプロフィールは表示されません。投稿・コメントはニックネームで表示します。連絡先や個別の選考情報は書かないでください。</p>}</div></div>
-        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_302px]"><div className="grid min-w-0 gap-4"><Topic group={group} respond={() => joined.includes(group.id) ? compose(true, group) : toast('お題に答えるにはコミュニティに参加してください')} view={() => setGroupTab('お題の回答')}/>{tabs(isCandidateGroup(group.id) ? ['投稿', 'お題の回答'] : ['投稿', 'メンバー', 'お題の回答'], groupTab, setGroupTab)}
-          {groupTab === 'メンバー' && !isCandidateGroup(group.id) ? (isCohortGroup(group.id) && !joined.includes(group.id) ? <Empty>同期プロフィールはコミュニティに参加すると確認できます。</Empty> : <div className={`${panel} divide-y divide-line px-4`}>{groupMembers.map(id => <button key={id} onClick={() => personGo(id)} className="flex min-h-14 w-full items-center gap-3 text-left hover:text-blue"><Avatar person={id} size={36}/><span className="flex-1 text-sm font-bold">{peopleInfo(id).name} <span className="font-normal text-muted">{peopleInfo(id).role}</span></span><Icon name="chevron" size={16}/></button>)}</div>) : <>{groupTab === '投稿' && joined.includes(group.id) && <button onClick={() => compose(false, group)} className={`${outline} justify-self-start`}><Icon name="plus" size={18}/>{isCohortGroup(group.id) ? '自己紹介・日常を投稿' : 'コミュニティに投稿'}</button>}{cardList(visiblePosts.filter(p => p.group === group.id && (groupTab !== 'お題の回答' || p.topic)))}</>}
-        </div><aside className="grid gap-4 sm:max-xl:grid-cols-2"><section className={`${panel} p-4`}><SectionLabel title="コミュニティのお知らせ" icon="announce"/><p className="mt-3 text-sm leading-7 text-muted">{isCohortGroup(group.id) ? '次回の同期イベントはオンライン交流会です。自己紹介の投稿を読んで、話してみたいことを見つけよう。' : isCandidateGroup(group.id) ? 'オンライン座談会に向け、共通の質問を募集中。個別の選考状況はここでは扱いません。' : 'はじめまして！読むだけの参加も歓迎です。気になる話題には、いいねやひとことで反応してみてください。'}</p></section>{activities(group).poll}{activities(group).quiz}</aside></div>
-        </>}
+        <button onClick={() => go(group.kind === 'candidate' ? 'community/candidates' : group.kind === 'cohort' ? 'community/cohorts' : 'community')} className="mb-3 flex min-h-11 items-center gap-2 text-sm font-bold text-blue"><Icon name="back" size={17}/> コミュニティ一覧</button>
+        <div className={`${panel} mb-5 overflow-hidden`}>{groupCover(group, 'h-40 sm:h-56')}<div className="p-5 sm:p-6"><Heading eyebrow={`COMMUNITY / ${group.type}`} title={group.name} desc={group.desc} action={groupAction(group)}/>{roster && roster !== 'error' && <p className="flex items-center gap-2 text-sm text-muted"><Icon name="users" size={18}/>{roster.count}人のメンバー</p>}{group.kind === 'candidate' && <p className="mt-3 rounded-xl bg-ice p-3 text-sm leading-6 text-blue">候補者の氏名やプロフィールは表示されません。連絡先や個別の選考情報は書かないでください。</p>}</div></div>
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_302px]"><div className="grid min-w-0 gap-4"><Topic group={group} respond={() => joined.includes(group.id) ? compose(true, group) : toast('お題に答えるにはコミュニティに参加してください')} view={() => setGroupTab('お題の回答')}/>{tabs(['投稿', 'メンバー', 'お題の回答'], groupTab, setGroupTab)}
+          {groupTab === 'メンバー' ? (!joined.includes(group.id) ? <Empty>参加後にメンバー一覧を確認できます。</Empty> : !roster || roster === 'error' ? <Empty>{roster === 'error' ? 'メンバーを読み込めませんでした。' : 'メンバーを読み込んでいます…'}</Empty> : <div className={`${panel} divide-y divide-line px-4`}>{roster.members.map(row => <div key={row.id} className="flex min-h-14 items-center gap-3 text-sm font-bold"><span className="grid size-9 place-items-center rounded-full bg-ice text-blue"><Icon name="person" size={17}/></span>{row.self ? '自分' : row.name}</div>)}{(rosterPage > 1 || roster.hasNextPage) && <div className="flex items-center gap-3 py-2"><button className={outline} disabled={rosterPage === 1} onClick={() => setRosterPage(rosterPage - 1)}>前へ</button><span className="text-sm">{rosterPage}ページ</span><button className={outline} disabled={!roster.hasNextPage} onClick={() => setRosterPage(rosterPage + 1)}>次へ</button></div>}</div>) : <>{groupTab === '投稿' && joined.includes(group.id) && <button onClick={() => compose(false, group)} className={`${outline} justify-self-start`}><Icon name="plus" size={18}/>コミュニティに投稿</button>}<p className="text-sm text-muted">投稿とリアクションはこのブラウザ内でのみ利用できます。</p>{cardList(visiblePosts.filter(p => p.group === group.id && (groupTab !== 'お題の回答' || p.topic)))}</>}
+        </div><aside className="grid gap-4 sm:max-xl:grid-cols-2"><section className={`${panel} p-4`}><SectionLabel title="コミュニティのお知らせ" icon="announce"/><p className="mt-3 text-sm leading-7 whitespace-pre-wrap text-muted">{group.notice || (joined.includes(group.id) ? 'お知らせはありません。' : '参加後にお知らせを確認できます。')}</p></section>{activities(group).poll}{activities(group).quiz}</aside></div>
       </> : <>
         {(candidateDirectory || cohortDirectory) && <a href="#community" className={`${outline} mb-4`}><Icon name="back" size={17}/>コミュニティ一覧</a>}
-        <Heading eyebrow={candidateDirectory ? 'CANDIDATE COMMUNITY' : cohortDirectory ? 'COHORT COMMUNITY' : 'COMMUNITIES'} title={candidateDirectory ? '選考者専用コミュニティ' : cohortDirectory ? '同期コミュニティ' : '共通点でつながる'} desc={candidateDirectory ? 'ニックネームで参加し、同じ時期に選考を受けている仲間と交流できます。' : cohortDirectory ? '入社前から入社後まで。同じ年度の仲間や、これまでの会話を引き継げます。' : '部署や年次を越えて、好きなことから会話を始めよう。'} action={<a href="#journey" className={outline}>{statuses[status]} · デモ切替 <Icon name="chevron" size={16}/></a>}/>
-        {!candidateDirectory && !cohortDirectory && <><JourneyLinks status={status}/>{tabs(['すべて', ...(employee ? ['趣味', '部署'] : []), candidate ? '選考者専用' : '同期', '参加中'], category, setCategory)}</>}
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{directory.map(g => canAccess(g) ? groupCard(g) : <article key={g.id} className={`${panel} overflow-hidden`}><Photo src={g.image} alt={g.name} className="h-36 w-full"/><div className="p-4"><h2 className="text-lg font-extrabold">{g.name}</h2><p className="mt-2 flex items-center gap-2 text-sm text-muted"><Icon name="lock" size={16}/>この入社年度のメンバー限定</p></div></article>)}</div>
-        {!directory.length && <Empty>現在のステータスで表示できるコミュニティはありません。</Empty>}
+        <Heading eyebrow={candidateDirectory ? 'CANDIDATE COMMUNITY' : cohortDirectory ? 'COHORT COMMUNITY' : 'COMMUNITIES'} title={candidateDirectory ? '選考者専用コミュニティ' : cohortDirectory ? '同期コミュニティ' : '共通点でつながる'} desc={candidateDirectory ? 'ニックネームで参加し、同じ時期に選考を受けている仲間と交流できます。' : cohortDirectory ? '管理者が承認した入社年度のコミュニティを表示します。' : '部署や年次を越えて、好きなことから会話を始めよう。'} action={<a href="#journey" className={outline}>{statuses[status]} <Icon name="chevron" size={16}/></a>}/>
+        {!candidateDirectory && !cohortDirectory && <><JourneyLinks status={status}/>{tabs(['すべて', ...(employee ? ['趣味', '部署', '同期'] : candidate ? ['選考者専用'] : ['内定者向け', '同期']), '参加中'], category, setCategory)}</>}
+        {!detail && communityData.view.invitations.length > 0 && <div className={`${panel} mt-4 grid gap-2 p-4`}><h2 className="font-extrabold">コミュニティへの招待</h2><p className="text-sm text-muted">非公開コミュニティの内容は、招待を承諾した後に表示されます。</p>{communityData.view.invitations.map((id, i) => <button key={id} disabled={!!working} className={`${outline} justify-self-start`} onClick={() => void changeJoin(undefined, id)}>招待 {i + 1} を承諾</button>)}</div>}
+        <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{directory.map(groupCard)}</div>
+        {communityData.state === 'loading' ? <Empty>コミュニティを読み込んでいます…</Empty> : communityData.state === 'error' ? <Empty>コミュニティを読み込めませんでした。 <button className={outline} onClick={() => void communityData.refresh()}>再読み込み</button></Empty> : detail && !candidateDirectory && !cohortDirectory ? <Empty>指定のコミュニティは表示できません。 <a className={outline} href="#community">一覧に戻る</a></Empty> : !directory.length && <Empty>現在表示できるコミュニティはありません。</Empty>}
       </>)}
       {page === 'ai' && <><Heading eyebrow="AI MENTOR" title="AI先輩相談室" desc="先輩に話しかけるように、仕事や会社のことを気軽に聞いてみよう。"/><div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_302px]"><section className={`${panel} min-w-0 overflow-hidden`}><div className="flex items-center gap-3 border-b border-line bg-ice p-4"><span className="grid size-11 place-items-center rounded-xl bg-blue text-on-brand"><Icon name="spark"/></span><div><h2 className="font-extrabold">AI先輩</h2><p className="text-sm text-muted">サンプル回答によるデモ相談室</p></div></div><MessageList messages={[{ text: 'こんにちは、AI先輩です。会社の雰囲気や入社前の準備など、気になることがあれば何でも聞いてくださいね。', mine: false, date: now }, ...aiMessages]}/><MessageForm key="ai-input" placeholder="AI先輩に質問する" onSend={sendAI}/></section><aside className={`${panel} p-4`}><SectionLabel title="よくある質問" icon="help"/><div className="mt-3 flex flex-wrap gap-2">{['すべて', '会社の雰囲気', '仕事', '入社準備', '社内制度'].map(c => <button key={c} onClick={() => setAiCategory(c)} aria-pressed={aiCategory === c} className={`min-h-11 rounded-lg px-3 text-sm font-bold ${aiCategory === c ? 'bg-blue text-on-brand' : 'bg-canvas text-muted hover:text-blue'}`}>{c}</button>)}</div><div className="mt-3 divide-y divide-line">{questions.filter(q => aiCategory === 'すべて' || q.category === aiCategory).map(q => <button key={q.q} onClick={() => sendAI(q.q)} className="flex min-h-12 w-full items-center justify-between gap-2 text-left text-sm font-bold hover:text-blue">{q.q}<Icon name="chevron" size={16}/></button>)}</div></aside></div></>}
       {page === 'chat' && <><Heading eyebrow="MESSAGES" title="メッセージ" desc={employee ? '気になる話の続きを、メッセージで。送信はこのデモ内のみです。' : '個別メッセージは社員ステータスで利用できます。'}/>{!employee ? <div className={`${panel} p-5`}><p className="mb-3 text-sm leading-7 text-muted">社員に聞きたいことがあれば、質問BOXを利用できます。</p><a href="#questions" className={primary}>先輩への質問BOXを見る</a></div> : <div className={`${panel} grid min-w-0 overflow-hidden md:grid-cols-[minmax(200px,290px)_minmax(0,1fr)]`}><aside className={`${chatOpen ? 'hidden md:block' : ''} min-w-0 border-line md:border-r`}><div className="border-b border-line px-4 py-4 text-sm font-extrabold">チャット一覧</div>{[...new Set([...chatList, chatPerson])].sort((a,b) => (chats[b]?.at(-1)?.date || 0) - (chats[a]?.at(-1)?.date || 0)).map(id => { const last = chats[id]?.at(-1); return <button key={id} onClick={() => openChat(id)} aria-pressed={chatPerson === id && chatOpen} className={`flex min-h-[72px] w-full min-w-0 items-center gap-3 border-b border-line px-4 text-left hover:bg-canvas ${chatPerson === id ? 'bg-nav' : ''}`}><Avatar person={id}/><span className="min-w-0 flex-1"><b className="block truncate text-sm">{peopleInfo(id).name}</b><span className="block truncate text-sm text-muted">{last?.text || 'まだメッセージはありません'}</span></span><span className="grid shrink-0 justify-items-end gap-1 text-xs text-muted">{last && dateText(last.date)}{unread.includes(id) && <span className="rounded-full bg-blue px-1.5 py-0.5 font-bold text-on-brand">未読</span>}</span></button> })}</aside><section className={`${chatOpen ? '' : 'hidden md:block'} min-w-0`}><div className="flex items-center gap-2 border-b border-line p-3"><button onClick={() => setChatOpen(false)} aria-label="チャット一覧に戻る" className={`${iconButton} md:hidden`}><Icon name="back"/></button><button onClick={() => personGo(chatPerson)} className="flex min-h-11 items-center gap-3 rounded-lg text-left hover:text-blue"><Avatar person={chatPerson} size={36}/><span><b className="block text-sm">{peopleInfo(chatPerson).name}</b><span className="text-sm text-muted">{peopleInfo(chatPerson).role}</span></span></button></div><MessageList messages={selectedChat}/><MessageForm key={chatPerson} placeholder="メッセージを書く" onSend={text => { setUnread(old => old.filter(p => p !== chatPerson)); setChats(old => ({ ...old, [chatPerson]: [...(old[chatPerson] || []), { text, mine: true, date: Date.now() }] })) }}/></section></div>}</>}
@@ -333,11 +339,11 @@ function CommunityApp({ member }: { member: MemberView }) {
         {composer.topic && <p className="rounded-xl bg-ice p-3 text-sm font-bold text-blue">{topicQuestion(communities.find(g => g.id === composer.group))}</p>}
         <textarea className={`${field} min-h-28 resize-y`} aria-label="投稿本文" placeholder="ひとことでも、大丈夫です。" value={composer.text} onChange={e => setComposer({ ...composer, text: e.target.value })} maxLength={1500}/>
         {composer.topic && <div className="flex flex-wrap gap-2" aria-label="スタンプを追加">{['☕', '🌿', '✨', '🙌'].map(stamp => <button key={stamp} type="button" className={outline} aria-label={`スタンプ ${stamp} を追加`} onClick={() => setComposer(old => ({ ...old, text: `${old.text}${stamp}` }))}>{stamp}</button>)}</div>}
-        {!isCandidateGroup(composer.group) && <label className="grid gap-1 text-sm font-bold">写真を添付<input type="file" accept="image/jpeg,image/png,image/webp" className={`${field} file:mr-2 file:text-blue`} onChange={async e => { const file = e.target.files?.[0]; if (!file) return; setReadingImage(true); try { const image = await imageData(file); setComposer(old => ({ ...old, image })) } catch { toast('JPEG・PNG・WebP（10MB以下）の画像を選んでください。') } finally { setReadingImage(false) } }}/></label>}
+        {communities.find(g => g.id === composer.group)?.kind !== 'candidate' && <label className="grid gap-1 text-sm font-bold">写真を添付<input type="file" accept="image/jpeg,image/png,image/webp" className={`${field} file:mr-2 file:text-blue`} onChange={async e => { const file = e.target.files?.[0]; if (!file) return; setReadingImage(true); try { const image = await imageData(file); setComposer(old => ({ ...old, image })) } catch { toast('JPEG・PNG・WebP（10MB以下）の画像を選んでください。') } finally { setReadingImage(false) } }}/></label>}
         {composer.image && <div><Photo key={composer.image} src={composer.image} alt="添付写真のプレビュー" className="max-h-44 w-full rounded-lg"/><button type="button" className={outline} onClick={() => setComposer(old => ({ ...old, image: '' }))}>写真を外す</button></div>}
         <label className="grid gap-1 text-sm font-bold">コミュニティ<select className={field} value={composer.group} onChange={e => setComposer({ ...composer, group: e.target.value, scope: e.target.value ? '参加コミュニティ内' : '全体公開' })}>{employee && <option value="">指定しない</option>}{communities.filter(g => canAccess(g) && joined.includes(g.id)).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
         <label className="grid gap-1 text-sm font-bold">公開範囲<select className={field} value={composer.scope} onChange={e => setComposer({ ...composer, scope: e.target.value as Scope })}>{postScopes(composer.group).map(scope => <option key={scope}>{scope}</option>)}</select></label>
-        <p className="text-sm leading-6 text-muted">{isCandidateGroup(composer.group) ? '表示名は「ゲスト」です。氏名・連絡先・選考状況などは書かないでください。' : '公開範囲を付けたままこのブラウザに保存します。外部へは送信されません。'}</p><button className={`${primary} justify-self-end`} disabled={readingImage || (!composer.text.trim() && !composer.image)}><Icon name="send" size={17}/>{readingImage ? '画像を読み込み中…' : composer.scope === '自分のみ' ? '自分だけに保存' : 'シェアする'}</button>
+        <p className="text-sm leading-6 text-muted">このブラウザにのみ保存されます。{communities.find(g => g.id === composer.group)?.kind === 'candidate' && ' 氏名・連絡先・選考状況は書かないでください。'}</p><button className={`${primary} justify-self-end`} disabled={readingImage || (!composer.text.trim() && !composer.image)}><Icon name="send" size={17}/>{readingImage ? '画像を読み込み中…' : 'このブラウザに保存'}</button>
       </form>}
       {modal === 'search' && <div className="grid gap-3"><input autoFocus className={field} aria-label="投稿・人・コミュニティを検索" placeholder="投稿・人・コミュニティを検索" value={query} onChange={e => setQuery(e.target.value)}/>{query.trim() ? (() => { const q = query.trim().toLocaleLowerCase(); const names = (Object.keys(people) as PersonId[]).filter(id => canProfile(id) && (id !== 'me' || (!candidate && preferences.discoverable)) && `${peopleInfo(id).name} ${peopleInfo(id).role}`.toLocaleLowerCase().includes(q)); const groups = communities.filter(g => canAccess(g) && `${g.name} ${g.desc}`.toLocaleLowerCase().includes(q)); const found = visiblePosts.filter(p => p.scope !== '自分のみ' && p.text.toLocaleLowerCase().includes(q)); return names.length || groups.length || found.length ? <div className="grid gap-3"><div className="divide-y divide-line">{names.map(id => <button key={id} className="flex min-h-12 w-full items-center gap-2 text-left text-sm font-bold hover:text-blue" onClick={() => { setModal(null); personGo(id) }}><Avatar person={id} size={28}/>{peopleInfo(id).name}</button>)}{groups.map(g => <button key={g.id} className="flex min-h-12 w-full items-center gap-2 text-left text-sm font-bold hover:text-blue" onClick={() => { setModal(null); groupGo(g.id) }}><Icon name="users" size={18}/>{g.name}</button>)}</div>{found.length > 0 && cardList(found)}</div> : <Empty>一致する結果がありません。別のキーワードをお試しください。</Empty> })() : <p className="text-sm text-muted">名前や部署名、気になるキーワードから探せます。</p>}</div>}
       {modal === 'people' && <div className="divide-y divide-line">{(Object.keys(people) as PersonId[]).filter(id => id !== 'me' && canProfile(id)).map(id => <div key={id} className="flex items-center gap-2 py-2"><button className="flex min-h-11 flex-1 items-center gap-3 text-left hover:text-blue" onClick={() => { setModal(null); personGo(id) }}><Avatar person={id}/><span><b className="block text-sm">{peopleInfo(id).name}</b><span className="text-sm text-muted">{peopleInfo(id).role}</span></span></button>{followButton(id, true)}</div>)}</div>}
@@ -349,13 +355,12 @@ function CommunityApp({ member }: { member: MemberView }) {
   </div>
 }
 
-function PostCard({ post, info, canProfile, detail, liked, saved, onLike, onSave, onPerson, onGroup, onOpen, onComment, onCommentPermitted }: { post: Post; info: (id: PersonId) => typeof people.me; canProfile: (id: PersonId) => boolean; detail: boolean; liked: boolean; saved: boolean; onLike: () => void; onSave: () => void; onPerson: (id: PersonId) => void; onGroup: (id: string) => void; onOpen: () => void; onComment: (value: string) => void; onCommentPermitted: boolean }) {
+function PostCard({ post, group, info, canProfile, detail, liked, saved, onLike, onSave, onPerson, onGroup, onOpen, onComment, onCommentPermitted }: { post: Post; group?: Group; info: (id: PersonId) => typeof people.me; canProfile: (id: PersonId) => boolean; detail: boolean; liked: boolean; saved: boolean; onLike: () => void; onSave: () => void; onPerson: (id: PersonId) => void; onGroup: (id: string) => void; onOpen: () => void; onComment: (value: string) => void; onCommentPermitted: boolean }) {
   const [showComments, setShowComments] = useState(detail)
   const [more, setMore] = useState(false)
   const [draft, setDraft] = useState('')
   const hidden = post.anonymous || !canProfile(post.person)
   const person = post.anonymous ? { name: 'ゲスト', role: 'コミュニティ内の表示名' } : info(post.person)
-  const group = communities.find(g => g.id === post.group)
   return <article className={`${panel} min-w-0 p-[var(--feed-pad)]`}><div className="flex items-start gap-2.5">{hidden ? <Avatar person="nickname" size={41}/> : <button aria-label={`${person.name}のプロフィール`} className="grid size-11 shrink-0 place-items-center rounded-full" onClick={() => onPerson(post.person)}><Avatar person={post.person} size={41} name={person.name}/></button>}<div className="min-w-0 flex-1">{hidden ? <b className="block py-2 text-base">{person.name}</b> : <button onClick={() => onPerson(post.person)} className="-my-1 inline-flex min-h-11 items-center text-base font-extrabold hover:text-blue">{person.name}</button>}<div className="flex flex-wrap items-center gap-x-2 text-sm leading-snug text-muted"><span>{person.role}</span><span aria-hidden="true">·</span><time dateTime={new Date(post.date).toISOString()}>{dateText(post.date)}</time>{post.scope !== '全体公開' && <span className="inline-flex items-center gap-1"><Icon name="lock" size={13}/>{post.scope}</span>}</div></div><div className="relative"><button className={iconButton} aria-label="投稿の操作" aria-expanded={more} onClick={() => setMore(!more)}><Icon name="more" size={19}/></button>{more && <div className="absolute top-11 right-0 z-10 grid min-w-max gap-1 rounded-xl bg-white p-1.5 shadow-md">{!detail && <button onClick={onOpen} className={outline}>投稿詳細を開く</button>}<button onClick={() => { onSave(); setMore(false) }} className={outline}><Icon name="bookmark" size={17}/>{saved ? '保存を解除' : '投稿を保存'}</button></div>}</div></div>
     {group && <button onClick={() => onGroup(group.id)} className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-extrabold text-blue hover:bg-ice"><span className="rounded-md bg-ice px-2 py-1"># {group.name}</span></button>}
     {post.text && <p className="mt-2 mb-3 whitespace-pre-wrap text-sm leading-[1.85] [overflow-wrap:anywhere]">{post.text}</p>}

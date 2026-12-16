@@ -164,6 +164,11 @@ export interface Config {
     users: User;
     invitations: Invitation;
     'invitation-claims': InvitationClaim;
+    departments: Department;
+    cohorts: Cohort;
+    communities: Community;
+    'community-affiliations': CommunityAffiliation;
+    'community-members': CommunityMember;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -179,6 +184,11 @@ export interface Config {
     users: UsersSelect<false> | UsersSelect<true>;
     invitations: InvitationsSelect<false> | InvitationsSelect<true>;
     'invitation-claims': InvitationClaimsSelect<false> | InvitationClaimsSelect<true>;
+    departments: DepartmentsSelect<false> | DepartmentsSelect<true>;
+    cohorts: CohortsSelect<false> | CohortsSelect<true>;
+    communities: CommunitiesSelect<false> | CommunitiesSelect<true>;
+    'community-affiliations': CommunityAffiliationsSelect<false> | CommunityAffiliationsSelect<true>;
+    'community-members': CommunityMembersSelect<false> | CommunityMembersSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -525,6 +535,108 @@ export interface InvitationClaim {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "departments".
+ */
+export interface Department {
+  id: string;
+  name: string;
+  code: string;
+  state: 'active' | 'archived';
+  createdBy?: (string | null) | Admin;
+  updatedBy?: (string | null) | Admin;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cohorts".
+ */
+export interface Cohort {
+  id: string;
+  name: string;
+  year: number;
+  state: 'active' | 'archived';
+  createdBy?: (string | null) | Admin;
+  updatedBy?: (string | null) | Admin;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "communities".
+ */
+export interface Community {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  notice?: string | null;
+  /**
+   * 公開してよい画像のみ。非公開コミュニティには指定できません。
+   */
+  cover?: (string | null) | Media;
+  kind: 'candidate' | 'offered' | 'cohort' | 'department' | 'hobby';
+  department?: (string | null) | Department;
+  cohort?: (string | null) | Cohort;
+  visibility: 'directory' | 'private';
+  joinMode: 'open' | 'approval' | 'invite';
+  managers?: (string | Admin)[] | null;
+  state: 'active' | 'archived';
+  createdBy?: (string | null) | Admin;
+  updatedBy?: (string | null) | Admin;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "community-affiliations".
+ */
+export interface CommunityAffiliation {
+  id: string;
+  user: string | User;
+  department?: (string | null) | Department;
+  cohort?: (string | null) | Cohort;
+  state: 'approved' | 'unassigned' | 'suspended';
+  createdBy?: (string | null) | Admin;
+  updatedBy?: (string | null) | Admin;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "community-members".
+ */
+export interface CommunityMember {
+  id: string;
+  community: string | Community;
+  user: string | User;
+  status: 'invited' | 'pending' | 'active' | 'rejected' | 'left' | 'suspended';
+  membershipKey: string;
+  alias?: string | null;
+  managedBy?: (string | null) | Admin;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -574,6 +686,26 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'invitation-claims';
         value: string | InvitationClaim;
+      } | null)
+    | ({
+        relationTo: 'departments';
+        value: string | Department;
+      } | null)
+    | ({
+        relationTo: 'cohorts';
+        value: string | Cohort;
+      } | null)
+    | ({
+        relationTo: 'communities';
+        value: string | Community;
+      } | null)
+    | ({
+        relationTo: 'community-affiliations';
+        value: string | CommunityAffiliation;
+      } | null)
+    | ({
+        relationTo: 'community-members';
+        value: string | CommunityMember;
       } | null);
   globalSlug?: string | null;
   user:
@@ -812,6 +944,84 @@ export interface InvitationClaimsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "departments_select".
+ */
+export interface DepartmentsSelect<T extends boolean = true> {
+  name?: T;
+  code?: T;
+  state?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cohorts_select".
+ */
+export interface CohortsSelect<T extends boolean = true> {
+  name?: T;
+  year?: T;
+  state?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "communities_select".
+ */
+export interface CommunitiesSelect<T extends boolean = true> {
+  name?: T;
+  slug?: T;
+  description?: T;
+  notice?: T;
+  cover?: T;
+  kind?: T;
+  department?: T;
+  cohort?: T;
+  visibility?: T;
+  joinMode?: T;
+  managers?: T;
+  state?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "community-affiliations_select".
+ */
+export interface CommunityAffiliationsSelect<T extends boolean = true> {
+  user?: T;
+  department?: T;
+  cohort?: T;
+  state?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "community-members_select".
+ */
+export interface CommunityMembersSelect<T extends boolean = true> {
+  community?: T;
+  user?: T;
+  status?: T;
+  membershipKey?: T;
+  alias?: T;
+  managedBy?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -893,7 +1103,19 @@ export interface CollectionsWidget {
 export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
-    relatedCollection: 'admins' | 'media' | 'folders' | 'tags' | 'users' | 'invitations' | 'invitation-claims';
+    relatedCollection:
+      | 'admins'
+      | 'media'
+      | 'folders'
+      | 'tags'
+      | 'users'
+      | 'invitations'
+      | 'invitation-claims'
+      | 'departments'
+      | 'cohorts'
+      | 'communities'
+      | 'community-affiliations'
+      | 'community-members';
     where?:
       | {
           [k: string]: unknown;
@@ -916,7 +1138,21 @@ export interface CollectionQueryWidget {
 export interface ActivityWidget {
   data?: {
     excludedCollections?:
-      ('admins' | 'media' | 'folders' | 'tags' | 'users' | 'invitations' | 'invitation-claims')[] | null;
+      | (
+          | 'admins'
+          | 'media'
+          | 'folders'
+          | 'tags'
+          | 'users'
+          | 'invitations'
+          | 'invitation-claims'
+          | 'departments'
+          | 'cohorts'
+          | 'communities'
+          | 'community-affiliations'
+          | 'community-members'
+        )[]
+      | null;
   };
   width: 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }
