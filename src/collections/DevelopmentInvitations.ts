@@ -28,7 +28,7 @@ export const DevelopmentFixedRoles: CollectionConfig = {
   },
   fields: [
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, unique: true, maxDepth: 0, access: { create: () => false, update: () => false } },
-    { ...target, access: { create: () => false, update: () => false } },
+    { ...target, options: [...target.options, { label: '選考中', value: 'CANDIDATE' }], access: { create: () => false, update: () => false } },
   ],
   hooks: {
     beforeChange: [({ req }) => {

@@ -9,12 +9,13 @@ globalThis.devInviteFixture = fixture
 const stub = code => ({ shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(code)}` })
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '@/lib/app-auth') return stub('export const getMemberPayload = async () => globalThis.devInviteFixture.payload; export const memberAuth = { current: () => { if (globalThis.devInviteFixture.sessionError) throw globalThis.devInviteFixture.sessionError; return globalThis.devInviteFixture.user; } };')
+    if (specifier === 'server-only') return stub('')
+    if (specifier === '@/lib/app-auth' || specifier === './app-auth') return stub('export const getMemberPayload = async () => globalThis.devInviteFixture.payload; export const memberAuth = { current: () => { if (globalThis.devInviteFixture.sessionError) throw globalThis.devInviteFixture.sessionError; return globalThis.devInviteFixture.user; } };')
     if (specifier === '@/lib/member-mail') return stub('export const mailLink = () => ""')
     if (specifier === '@/lib/dev-invitation-policy' && context.parentURL?.endsWith('?payload-bundle')) {
       return next(new URL('../src/lib/dev-invitation-policy.ts?payload-bundle', import.meta.url).href, context)
     }
-    if (specifier === './member-auth-policy' || specifier === './dev-invitation-policy') return next(`${specifier}.ts`, context)
+    if (['./member-auth-policy', './dev-invitation-policy', './member-status'].includes(specifier)) return next(`${specifier}.ts`, context)
     if (specifier.startsWith('@/')) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context)
     return next(specifier, context)
   },
@@ -24,6 +25,7 @@ const { POST } = await import('../src/app/(frontend)/account-api/route.ts')
 const { DevelopmentFixedRoles, DevelopmentInvitations, DevelopmentInviteClaims } = await import('../src/collections/DevelopmentInvitations.ts')
 const { DevelopmentFixedRoles: BundledFixedRoles } = await import('../src/collections/DevelopmentInvitations.ts?payload-bundle')
 const { resolveMemberStatus } = await import('../src/lib/member-status.ts')
+const { memberView } = await import('../src/lib/member-records.ts')
 const { devFixedClaim, devFixedRead, devInviteClaim, hashDevelopmentCode } = await import('../src/lib/dev-invitation-policy.ts')
 const { developmentInvitationsEnabled } = await import('../src/lib/member-auth-policy.ts')
 
@@ -159,7 +161,9 @@ test('fixed codes switch only the authenticated test account and are rejected in
   delete process.env.MEMBER_EMAIL_VERIFICATION
   delete process.env.MEMBER_DEV_FIXED_INVITATIONS
   // Model profile data and local activity under the same existing account ID.
-  const account = { ...alice, id: 'fixed-test-account', name: 'Existing member', bio: 'Existing profile' }
+  const account = { ...alice, id: 'fixed-test-account', name: 'Existing member', bio: 'Existing profile', _verified: true, onboarded: true }
+  fixture.formal.push({ owner: account.id, target: 'EMPLOYEE' })
+  t.after(() => { fixture.formal.pop() })
   const accountBefore = structuredClone(account)
   const inviteHistoryBefore = structuredClone({ invites: fixture.invitations, claims: fixture.claims, formal: fixture.formal })
   fixture.user = account
@@ -193,38 +197,43 @@ test('fixed codes switch only the authenticated test account and are rejected in
     collection: 'development-fixed-roles', overrideAccess: false, user: bob, id: rowId,
     data: { target: 'OFFERED' }, context: { devIntent: devFixedClaim, fixedCode: 'naiteisha' },
   }), { status: 403 })
-  assert.deepEqual(await (await claim('naiteisha')).json(), { ok: true, target: 'OFFERED' })
-  assert.equal(await resolveMemberStatus(fixture.payload, account), 'OFFERED')
-  // Reload and a fresh login identity both read the stored setting by member ID.
-  fixture.user = null
-  assert.equal((await claim('shain')).status, 401)
-  fixture.user = { ...account }
-  assert.equal(await resolveMemberStatus(fixture.payload, fixture.user), 'OFFERED')
-  assert.deepEqual(fixture.fixed, [{ id: rowId, owner: account.id, target: 'OFFERED' }])
+  for (const [code, status] of [['senkou', 'CANDIDATE'], ['naiteisha', 'OFFERED'], ['shain', 'EMPLOYEE'], ['senkou', 'CANDIDATE']]) {
+    const expected = { ok: true, target: status }
+    assert.deepEqual(await (await request({ action: 'checkInvite', code })).json(), expected)
+    assert.deepEqual(await (await claim(code)).json(), expected)
+    assert.deepEqual(fixture.fixed, [{ id: rowId, owner: account.id, target: status }])
+    // Home's server-side reader uses the same saved status on reload and with a fresh login identity.
+    assert.equal((await memberView(account)).status, status)
+    fixture.user = null
+    assert.equal((await claim(code)).status, 401)
+    fixture.user = { ...account }
+    assert.equal((await memberView(fixture.user)).status, status)
+    assert.equal((await memberView(fixture.user)).id, account.id)
+  }
   assert.deepEqual(account, accountBefore)
   assert.deepEqual({ invites: fixture.invitations, claims: fixture.claims, formal: fixture.formal }, inviteHistoryBefore)
-  assert.equal(await resolveMemberStatus(fixture.payload, account, { includeDevelopment: false }), 'CANDIDATE')
+  assert.equal(await resolveMemberStatus(fixture.payload, account, { includeDevelopment: false }), 'EMPLOYEE')
 
   delete process.env.MEMBER_DEV_FIXED_INVITATIONS
   assert.equal((await claim('naiteisha')).status, 400)
-  assert.equal(await resolveMemberStatus(fixture.payload, account), 'CANDIDATE')
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'EMPLOYEE')
   process.env.MEMBER_DEV_FIXED_INVITATIONS = 'enabled'
   process.env.NODE_ENV = 'production'
   // Even if both flags are accidentally supplied, the read/write paths are closed.
   process.env.MEMBER_DEV_INVITATIONS = 'enabled'
   const reads = fixture.devReads
-  for (const code of ['shain', 'naiteisha']) {
+  for (const code of ['senkou', 'shain', 'naiteisha']) {
     assert.equal((await request({ action: 'checkInvite', code })).status, 400)
     assert.equal((await claim(code)).status, 400)
   }
-  assert.equal(await resolveMemberStatus(fixture.payload, account), 'CANDIDATE')
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'EMPLOYEE')
   assert.equal(fixture.devReads, reads)
-  assert.deepEqual(fixture.fixed, [{ id: rowId, owner: account.id, target: 'OFFERED' }])
+  assert.deepEqual(fixture.fixed, [{ id: rowId, owner: account.id, target: 'CANDIDATE' }])
 
   process.env.NODE_ENV = 'development'
   process.env.MEMBER_EMAIL_VERIFICATION = 'required'
   assert.equal((await claim('naiteisha')).status, 400)
-  assert.equal(await resolveMemberStatus(fixture.payload, account), 'CANDIDATE')
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'EMPLOYEE')
 })
 
 test('fixed claim diagnostics are allowlisted and preserve the original owner conflict', async t => {

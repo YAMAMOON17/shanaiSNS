@@ -17,7 +17,7 @@ function rememberCode(code: string) { try { if (code) sessionStorage.setItem(pen
 export async function accountRequest(action: string, values: Record<string, unknown> = {}) {
   try {
     const response = await fetch('/account-api', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Community-Request': '1' }, body: JSON.stringify({ ...values, action }) })
-    return await response.json() as { ok: boolean; error?: string; signedIn?: boolean; target?: 'OFFERED' | 'EMPLOYEE' }
+    return await response.json() as { ok: boolean; error?: string; signedIn?: boolean; target?: MemberStatus }
   } catch { return { ok: false, error: '接続できませんでした。通信状況を確認して、もう一度お試しください。' } }
 }
 
@@ -78,7 +78,7 @@ function AccountShell({ step, user, children }: { step: AccountStep; user: Membe
 
 export default function Account({ step, user, developmentSignup = false }: { step: AccountStep; user: MemberView | null; developmentSignup?: boolean }) {
   const [formCode, setCode] = useState('')
-  const [target, setTarget] = useState<'OFFERED' | 'EMPLOYEE' | null>(null)
+  const [target, setTarget] = useState<MemberStatus | null>(null)
   const [token, setToken] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')

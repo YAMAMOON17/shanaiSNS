@@ -14,7 +14,12 @@ export const memberRank = { CANDIDATE: 0, OFFERED: 1, EMPLOYEE: 2 } satisfies Re
 
 // Temporary test fixtures, not secrets or production invitation codes.
 export function fixedInviteTarget(code: unknown) {
-  return code === 'shain' ? 'EMPLOYEE' : code === 'naiteisha' ? 'OFFERED' : null
+  switch (code) {
+    case 'senkou': return 'CANDIDATE'
+    case 'naiteisha': return 'OFFERED'
+    case 'shain': return 'EMPLOYEE'
+    default: return null
+  }
 }
 
 export function inviteProblem(invite: { expiresAt: string; recipient?: string | null }, email: string, now = Date.now()) {
