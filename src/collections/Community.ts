@@ -2,6 +2,7 @@ import { APIError } from 'payload'
 import type { Access, CollectionBeforeChangeHook, CollectionConfig, Field, PayloadRequest, Where } from 'payload'
 import { acceptsMemberAction, adminTransition, directoryVisibility, eligibleScopes, isCommunityAccount, kinds, memberTransition, membershipPair, participation } from '@/lib/community-policy'
 import type { MemberStatus } from '@/lib/member-view'
+import { developmentMemberSignup } from '@/lib/member-auth-policy'
 
 const staff: Access = ({ req }) => req.user?.collection === 'admins'
 const deny: Access = () => false
@@ -57,9 +58,9 @@ export const CommunityAffiliations: CollectionConfig = {
 }
 
 async function eligibility(req: PayloadRequest, user: Actor | null | undefined = req.user): Promise<Where | false> {
-  if (user?.collection !== 'users' || !isCommunityAccount(user)) return false
+  if (user?.collection !== 'users' || !isCommunityAccount(user, developmentMemberSignup())) return false
   const [claims, affiliations] = await Promise.all([
-    req.payload.find({ ...opts(req, user), collection: 'invitation-claims', limit: 2, where: { owner: { equals: user.id } } }),
+    user._verified === true ? req.payload.find({ ...opts(req, user), collection: 'invitation-claims', limit: 2, where: { owner: { equals: user.id } } }) : { docs: [] },
     req.payload.find({ ...policyOpts(req, user), collection: 'community-affiliations', limit: 1, where: { user: { equals: user.id } } }),
   ])
   const affiliation = affiliations.docs[0]
@@ -154,7 +155,7 @@ const transition: CollectionBeforeChangeHook = async ({ data, originalDoc, req }
     data.managedBy = actor.id
   } else {
     const action = req.context.communityAction
-    if (actor.collection !== 'users' || actor.id !== owner || !acceptsMemberAction(actor, req.context.communityIntent, memberWrite) || (action !== 'join' && action !== 'leave')) throw new APIError('この操作は許可されていません。', 403)
+    if (actor.collection !== 'users' || actor.id !== owner || !acceptsMemberAction(actor, req.context.communityIntent, memberWrite, developmentMemberSignup()) || (action !== 'join' && action !== 'leave')) throw new APIError('この操作は許可されていません。', 403)
     const group = await groupFor(actor)
     if (!group && action !== 'leave') throw new APIError('このコミュニティには参加できません。', 403)
     const next = memberTransition(group?.joinMode ?? 'invite', group?.visibility ?? 'private', action, previous)
@@ -168,7 +169,7 @@ export const CommunityMembers: CollectionConfig = {
   slug: 'community-members', labels: { singular: 'コミュニティ参加者', plural: 'コミュニティ参加者' },
   admin: { group: baseAdmin.group, defaultColumns: ['community', 'user', 'status', 'managedBy', 'updatedAt'] }, timestamps: true,
   access: {
-    create: ({ req }) => req.user?.collection === 'admins' || acceptsMemberAction(req.user, req.context.communityIntent, memberWrite),
+    create: ({ req }) => req.user?.collection === 'admins' || acceptsMemberAction(req.user, req.context.communityIntent, memberWrite, developmentMemberSignup()),
     read: async ({ req }) => {
       if (internal(req)) return true
       if (req.user?.collection === 'admins') return managedMemberships({ req })

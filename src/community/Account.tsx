@@ -17,7 +17,7 @@ function rememberCode(code: string) { try { if (code) sessionStorage.setItem(pen
 export async function accountRequest(action: string, values: Record<string, unknown> = {}) {
   try {
     const response = await fetch('/account-api', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Community-Request': '1' }, body: JSON.stringify({ ...values, action }) })
-    return await response.json() as { ok: boolean; error?: string; target?: 'OFFERED' | 'EMPLOYEE' }
+    return await response.json() as { ok: boolean; error?: string; signedIn?: boolean; target?: 'OFFERED' | 'EMPLOYEE' }
   } catch { return { ok: false, error: '接続できませんでした。通信状況を確認して、もう一度お試しください。' } }
 }
 
@@ -76,7 +76,7 @@ function AccountShell({ step, user, children }: { step: AccountStep; user: Membe
   </main>
 }
 
-export default function Account({ step, user }: { step: AccountStep; user: MemberView | null }) {
+export default function Account({ step, user, developmentSignup = false }: { step: AccountStep; user: MemberView | null; developmentSignup?: boolean }) {
   const [formCode, setCode] = useState('')
   const [target, setTarget] = useState<'OFFERED' | 'EMPLOYEE' | null>(null)
   const [token, setToken] = useState('')
@@ -93,8 +93,8 @@ export default function Account({ step, user }: { step: AccountStep; user: Membe
     const result = await accountRequest(action, values)
     if (!result.ok) { setError(result.error || '操作を完了できませんでした。'); setBusy(false); return }
     switch (action) {
-      case 'login': location.replace(pendingCode() ? '/account/invite' : '/#home'); return
-      case 'register': location.assign('/account/verify'); return
+      case 'login': location.replace(!developmentSignup && pendingCode() ? '/account/invite' : '/#home'); return
+      case 'register': if (result.signedIn) location.replace('/#home'); else location.assign('/account/verify'); return
       case 'profile': location.replace('/#home'); return
       case 'password': location.replace('/account/login?done=password'); return
       case 'emailConfirm': location.replace('/account/login?done=email'); return
@@ -109,7 +109,7 @@ export default function Account({ step, user }: { step: AccountStep; user: Membe
   const form = (action: string) => (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const values = Object.fromEntries(new FormData(event.currentTarget))
-    void run(action, { ...values, token, terms: values.terms === 'on', privacy: values.privacy === 'on' })
+    void run(action, { ...values, ...(action !== 'register' && { token }), terms: values.terms === 'on', privacy: values.privacy === 'on' })
   }
   const submit = (label: string) => <button className={`${accountButton} w-full`} disabled={busy}>{busy ? '処理中…' : label}</button>
   const aside = (href: string, text: string) => <a href={href} className={link}>{text} <span aria-hidden="true">→</span></a>
@@ -117,7 +117,7 @@ export default function Account({ step, user }: { step: AccountStep; user: Membe
     {error && <p role="alert" className="mb-4 rounded-xl bg-negative-bg p-3 text-sm leading-6 font-bold text-negative">{error}</p>}
     {message && <p role="status" className="mb-4 rounded-xl bg-positive-bg p-3 text-sm leading-6 font-bold text-positive">{message}</p>}
     {step === 'login' && <><form className="grid gap-4" onSubmit={form('login')}><Field label="メールアドレス" name="email" type="email" autoComplete="username"/><Field label="パスワード" name="password" type="password" autoComplete="current-password"/>{submit('ログイン')}</form><div className="mt-2 grid justify-items-start text-sm">{aside('/account/forgot','パスワードを忘れた場合')}{aside('/account/register','新規登録はこちら')}</div><div className="mt-3 border-t border-line pt-3"><a className={`${accountLink} w-full`} href="/account/invite">招待コードをお持ちの方はこちら</a></div></>}
-    {step === 'register' && <><form className="grid gap-4" onSubmit={form('register')}><Field label="氏名" name="name" autoComplete="name" maxLength={80}/><Field label="メールアドレス" name="email" type="email" autoComplete="email"/>{passwordFields}<div className="grid rounded-xl border border-line p-3 text-sm">{([['terms', '利用規約'], ['privacy', 'プライバシーポリシー']] as const).map(([id,label]) => <div key={id} className="flex flex-wrap items-center justify-between gap-x-3"><label className="flex min-h-11 items-center gap-2 font-bold"><input type="checkbox" name={id} required className="size-5 accent-blue"/>{label}に同意する</label><a href={`/account/${id}`} target="_blank" rel="noreferrer" className={link} aria-label={`${label}を別タブで読む`}>読む ↗</a></div>)}</div>{submit('アカウントを作成する')}</form><div className="mt-3 text-sm">{aside('/account/login','すでにアカウントをお持ちの方はこちら')}{aside('/account/invite','招待コードを利用する')}</div></>}
+    {step === 'register' && <><form className="grid gap-4" onSubmit={form('register')}>{developmentSignup ? <p className="text-sm leading-6 text-muted">開発環境では確認メールを送信せず、登録後すぐにHOMEへ進みます。</p> : <Field label="氏名" name="name" autoComplete="name" maxLength={80}/>}<Field label="メールアドレス" name="email" type="email" autoComplete="email"/>{developmentSignup ? <Field label="パスワード" name="password" type="password" autoComplete="new-password" hint="10文字以上で設定してください。"/> : passwordFields}<div className="grid rounded-xl border border-line p-3 text-sm">{([['terms', '利用規約'], ['privacy', 'プライバシーポリシー']] as const).map(([id,label]) => <div key={id} className="flex flex-wrap items-center justify-between gap-x-3"><label className="flex min-h-11 items-center gap-2 font-bold"><input type="checkbox" name={id} required className="size-5 accent-blue"/>{label}に同意する</label><a href={`/account/${id}`} target="_blank" rel="noreferrer" className={link} aria-label={`${label}を別タブで読む`}>読む ↗</a></div>)}</div>{submit('アカウントを作成する')}</form><div className="mt-3 text-sm">{aside('/account/login','すでにアカウントをお持ちの方はこちら')}{aside('/account/invite','招待コードを利用する')}</div></>}
     {step === 'verify' && <div className="grid gap-3">{token ? <button className={accountButton} disabled={busy} onClick={() => void run('verify',{ token })}>メールアドレスを認証する</button> : !message && <p className="rounded-xl border border-line bg-canvas p-4 text-sm leading-7 text-muted">登録したアドレスに届いたメールを開き、認証リンクを押してください。メールが見当たらない場合は迷惑メールフォルダもご確認ください。</p>}<a href="/account/login" className={accountLink}>ログイン画面へ</a></div>}
     {step === 'profile' && <form className="grid gap-4" onSubmit={form('profile')}><Field label="表示名" name="name" value={user?.name} maxLength={80} autoComplete="nickname"/><label className="grid gap-1.5 text-sm font-extrabold">自己紹介（任意）<textarea className={`${input} min-h-28`} name="bio" defaultValue={user?.bio} maxLength={600} placeholder="好きなことなど、ひとことから。"/></label>{user?.status === 'CANDIDATE' && <p className="text-sm leading-6 text-muted">選考者専用コミュニティでは、他の選考者に氏名やメールアドレスは公開されません。</p>}{submit('設定を保存してHOMEへ')}</form>}
     {step === 'invite' && (!target ? <form className="grid gap-4" onSubmit={form('checkInvite')}><label className="grid gap-1.5 text-sm font-extrabold">招待コード<input className={`${input} font-mono`} name="code" value={formCode} onChange={e => setCode(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={96} required/></label>{submit('招待コードを認証する')}<p className="text-sm leading-6 text-muted">すでにアカウントをお持ちの場合は、新規登録せずに引き継げます。</p></form> : <div className="grid gap-4"><div className="rounded-2xl border border-line bg-nav p-4"><span className="text-xs font-extrabold tracking-[.14em] text-blue">INVITATION VERIFIED</span><p className="mt-1 text-lg font-extrabold">招待先：{memberLabels[target]}</p>{user && <p className="mt-2 text-sm leading-6 text-muted">{memberLabels[user.status]}から{memberLabels[target]}に切り替えます。プロフィールやこれまでの利用履歴、個人設定は引き継がれます。</p>}</div>{user ? <button className={accountButton} disabled={busy} onClick={() => void run('claimInvite', { code: formCode })}>アカウントを引き継ぐ</button> : <><a href="/account/register" className={accountButton}>アカウントを作成する</a><a href="/account/login" className={accountLink}>既存アカウントでログインして連携</a></>}<button className={accountLink} disabled={busy} onClick={() => { setTarget(null); rememberCode('') }}>コードの入力に戻る</button></div>)}

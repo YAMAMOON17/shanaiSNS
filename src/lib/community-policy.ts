@@ -6,8 +6,8 @@ export const participation = ['invited', 'pending', 'active', 'rejected', 'left'
 export type Participation = typeof participation[number]
 export type JoinMode = 'open' | 'approval' | 'invite'
 
-export function isCommunityAccount(user: { collection?: string; _verified?: boolean | null; withdrawnAt?: string | null; onboarded?: boolean | null } | null | undefined) {
-  return user?.collection === 'users' && user._verified === true && user.onboarded === true && !user.withdrawnAt
+export function isCommunityAccount(user: { collection?: string; _verified?: boolean | null; withdrawnAt?: string | null; onboarded?: boolean | null } | null | undefined, development = false) {
+  return user?.collection === 'users' && !user.withdrawnAt && (development || (user._verified === true && user.onboarded === true))
 }
 
 export function eligibleKinds(status: MemberStatus): CommunityKind[] {
@@ -24,8 +24,8 @@ export function eligibleScopes<Id extends string | number>(status: MemberStatus,
 
 export const directoryVisibility = { listed: 'directory', privateStatus: 'active', blockedStatus: 'suspended' } as const
 
-export function acceptsMemberAction(user: Parameters<typeof isCommunityAccount>[0], intent: unknown, serverIntent: symbol) {
-  return isCommunityAccount(user) && intent === serverIntent
+export function acceptsMemberAction(user: Parameters<typeof isCommunityAccount>[0], intent: unknown, serverIntent: symbol, development = false) {
+  return isCommunityAccount(user, development) && intent === serverIntent
 }
 
 export function membershipPair(community: string | number, user: string | number) {

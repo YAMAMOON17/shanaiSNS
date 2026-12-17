@@ -3,6 +3,7 @@ import { memberAuth, getMemberPayload } from '@/lib/app-auth'
 import { directoryRead, memberWrite, ownMemberships, rosterRead } from '@/collections/Community'
 import type { CommunityView, DirectoryView, RosterView } from '@/lib/community-view'
 import { membershipPair } from '@/lib/community-policy'
+import { developmentMemberSignup } from '@/lib/member-auth-policy'
 
 const json = (value: object, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } })
 const fail = (error: string, status: number) => json({ error }, status)
@@ -12,7 +13,7 @@ const validKey = (value: unknown): value is string => typeof value === 'string' 
 export async function GET(request: Request) {
   try {
     const user = await memberAuth.current()
-    if (!user?.onboarded) return fail('ログインが必要です。', 401)
+    if (!user || (!user.onboarded && !developmentMemberSignup())) return fail('ログインが必要です。', 401)
     const payload = await getMemberPayload()
     const req = await createPayloadRequest({ payload, user })
     const query = new URL(request.url).searchParams
@@ -66,7 +67,7 @@ export async function POST(request: Request) {
     (invitation !== undefined ? action !== 'join' || slug !== undefined || !validKey(invitation) : !validKey(slug))) return fail('入力を確認してください。', 400)
   try {
     const user = await memberAuth.current()
-    if (!user?.onboarded) return fail('ログインが必要です。', 401)
+    if (!user || (!user.onboarded && !developmentMemberSignup())) return fail('ログインが必要です。', 401)
     const payload = await getMemberPayload()
     const req = await createPayloadRequest({ payload, user })
     const context = { communityIntent: memberWrite, communityAction: action }

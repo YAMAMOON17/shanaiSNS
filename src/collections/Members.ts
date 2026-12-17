@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { APIError } from 'payload'
 import type { Access, CollectionConfig, FieldAccess } from 'payload'
 import { mailLink } from '@/lib/member-mail'
+import { developmentMemberSignup, developmentRegistration, memberOperation } from '@/lib/member-auth-policy'
 
 const staff: Access = ({ req }) => req.user?.collection === 'admins'
 const self: Access = ({ req }) => req.user?.collection === 'users' ? { id: { equals: req.user.id } } : false
-const accountOperation: FieldAccess = ({ req }) => req.context.memberOperation === true
+const accountOperation: FieldAccess = ({ req }) => req.context.memberOperation === memberOperation.memberOperation
 const staffField: FieldAccess = ({ req }) => req.user?.collection === 'admins'
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
@@ -30,9 +31,9 @@ export const Users: CollectionConfig = {
   },
   access: {
     admin: () => false,
-    create: ({ req }) => !req.user && req.context.memberOperation === true,
+    create: ({ req }) => !req.user && req.context.memberOperation === memberOperation.memberOperation,
     read: args => staff(args) || self(args),
-    update: args => args.req.context.memberOperation === true && self(args),
+    update: args => args.req.context.memberOperation === memberOperation.memberOperation && self(args),
     delete: () => false,
   },
   fields: [
@@ -46,6 +47,12 @@ export const Users: CollectionConfig = {
     { name: 'emailChangeExpires', type: 'date', access: { create: () => false, update: accountOperation, read: accountOperation } },
   ],
   hooks: {
+    beforeChange: [({ data, operation, req }) => {
+      if (operation === 'create' && developmentMemberSignup() &&
+          req.context.memberOperation === memberOperation.memberOperation &&
+          req.context.registration === developmentRegistration) return { ...data, onboarded: true }
+      return data
+    }],
     beforeLogin: [({ user }) => { if (user.withdrawnAt) throw new APIError('Account unavailable', 403); return user }],
   },
 }
@@ -97,7 +104,7 @@ export const InvitationClaims: CollectionConfig = {
   ],
   hooks: {
     beforeValidate: [({ data, req }) => {
-      if (!data || req.user?.collection !== 'users' || req.context.inviteClaim !== true) throw new APIError('Invalid invitation claim', 403)
+      if (!data || req.user?.collection !== 'users' || req.user._verified !== true || req.context.inviteClaim !== true) throw new APIError('Invalid invitation claim', 403)
       return { ...data, owner: req.user.id, ownerTarget: `${req.user.id}:${data.target}` }
     }],
     beforeChange: [async ({ data, req }) => {
