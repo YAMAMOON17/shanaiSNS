@@ -4,8 +4,8 @@ import type { Where } from 'payload'
 import { digest } from '@/collections/Members'
 import { getMemberPayload, memberAuth } from '@/lib/app-auth'
 import { mailLink } from '@/lib/member-mail'
-import { developmentInvitationsEnabled, developmentMemberSignup, developmentRegistration, memberOperation } from '@/lib/member-auth-policy'
-import { devCodePattern, devInviteClaim, devInviteLookup, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
+import { developmentFixedInvitationsEnabled, developmentInvitationsEnabled, developmentMemberSignup, developmentRegistration, memberOperation } from '@/lib/member-auth-policy'
+import { devCodePattern, devFixedClaim, devInviteClaim, devInviteLookup, devStatusRead, fixedInviteTarget, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
 import { resolveMemberStatus } from '@/lib/member-status'
 import type { User } from '@/payload-types'
 
@@ -27,7 +27,38 @@ export async function POST(request: Request) {
   const password = str('password')
   const token = str('token')
   const strongPassword = () => password.length >= 10 && password.length <= 128 && password === str('confirmation')
+  const inviteAction = action === 'checkInvite' || action === 'claimInvite'
+  const code = inviteAction ? str('code').trim() : ''
   try {
+    if (inviteAction && Object.keys(data).some(key => !['action', 'code'].includes(key))) return fail('招待フォームにない項目が含まれています。')
+    const fixedTarget = fixedInviteTarget(code)
+    if (fixedTarget) {
+      if (!developmentFixedInvitationsEnabled()) return fail('招待コードが無効です。')
+      const user = await memberAuth.current()
+      if (!user?.email || user.withdrawnAt) return fail('仮招待コードを利用するには、先にログインしてください。', 401)
+      if (action === 'claimInvite') {
+        const payload = await getMemberPayload()
+        const options = { collection: 'development-fixed-roles' as const, user, overrideAccess: false as const, depth: 0 }
+        const findExisting = async () => (await payload.find({
+          ...options, context: { devIntent: devStatusRead }, where: { owner: { equals: user.id } }, limit: 1,
+        })).docs[0]
+        const context = { devIntent: devFixedClaim, fixedCode: code }
+        const existing = await findExisting()
+        if (existing) {
+          if (existing.target !== fixedTarget) await payload.update({ ...options, id: existing.id, context, data: { target: fixedTarget } })
+        } else {
+          try {
+            await payload.create({ ...options, context, data: { owner: user.id, target: fixedTarget } })
+          } catch (error) {
+            // A simultaneous first claim may have created the user's unique row.
+            const concurrent = await findExisting()
+            if (!concurrent) throw error
+            if (concurrent.target !== fixedTarget) await payload.update({ ...options, id: concurrent.id, context, data: { target: fixedTarget } })
+          }
+        }
+      }
+      return ok({ target: fixedTarget })
+    }
     if (action === 'register') {
       const development = developmentMemberSignup()
       if (Object.keys(data).some(key => !registrationFields.has(key))) return fail('登録フォームにない項目が含まれています。')
@@ -78,9 +109,7 @@ export async function POST(request: Request) {
     if (action === 'logout') { await memberAuth.end(); return ok() }
 
     const user = await memberAuth.current()
-    if (action === 'checkInvite' || action === 'claimInvite') {
-      const code = str('code').trim()
-      if (Object.keys(data).some(key => !['action', 'code'].includes(key))) return fail('招待フォームにない項目が含まれています。')
+    if (inviteAction) {
       if (devCodePattern.test(code)) {
         if (!developmentInvitationsEnabled()) return fail('招待コードが無効です。')
         if (!user?.email || user.withdrawnAt) return fail('仮招待コードを利用するには、先に登録・ログインしてください。', 401)
@@ -96,7 +125,7 @@ export async function POST(request: Request) {
         if (issue === 'expired') return fail('この仮招待コードは期限切れです。')
         const used = await payload.count({ ...access, collection: 'development-invite-claims', where: { invitation: { equals: invite.id } } })
         if (used.totalDocs) return fail('この仮招待コードは使用済みです。', 409)
-        if (memberRank[invite.target] <= memberRank[await resolveMemberStatus(payload, user)]) return fail('現在と同じ、または以前の区分には切り替えられません。', 409)
+        if (memberRank[invite.target] <= memberRank[await resolveMemberStatus(payload, user, { includeFixed: false })]) return fail('現在と同じ、または以前の区分には切り替えられません。', 409)
         if (action === 'claimInvite') {
           try {
             await payload.create({

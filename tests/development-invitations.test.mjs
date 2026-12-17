@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { APIError } from 'payload'
 
-const fixture = { user: null, invitations: [], claims: [], formal: [], devReads: 0 }
+const fixture = { user: null, invitations: [], claims: [], formal: [], fixed: [], devReads: 0 }
 globalThis.devInviteFixture = fixture
 const stub = code => ({ shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(code)}` })
 registerHooks({
@@ -18,9 +18,9 @@ registerHooks({
 })
 
 const { POST } = await import('../src/app/(frontend)/account-api/route.ts')
-const { DevelopmentInvitations, DevelopmentInviteClaims } = await import('../src/collections/DevelopmentInvitations.ts')
+const { DevelopmentFixedRoles, DevelopmentInvitations, DevelopmentInviteClaims } = await import('../src/collections/DevelopmentInvitations.ts')
 const { resolveMemberStatus } = await import('../src/lib/member-status.ts')
-const { devInviteClaim, hashDevelopmentCode } = await import('../src/lib/dev-invitation-policy.ts')
+const { devFixedClaim, devInviteClaim, hashDevelopmentCode } = await import('../src/lib/dev-invitation-policy.ts')
 const { developmentInvitationsEnabled } = await import('../src/lib/member-auth-policy.ts')
 
 const admin = { id: 'administrator', collection: 'admins' }
@@ -30,6 +30,7 @@ const code = () => `dev.${randomBytes(32).toString('base64url')}`
 const configs = {
   'development-invitations': [DevelopmentInvitations, fixture.invitations],
   'development-invite-claims': [DevelopmentInviteClaims, fixture.claims],
+  'development-fixed-roles': [DevelopmentFixedRoles, fixture.fixed],
   'invitation-claims': [{ access: { read: () => true } }, fixture.formal],
 }
 const matches = (row, where = {}) => Object.entries(where).every(([key, cond]) => row[key] === cond.equals)
@@ -45,6 +46,7 @@ fixture.payload = {
   },
   async count(options) { return { totalDocs: (await this.find(options)).docs.length } },
   async create(options) {
+    assert.equal(options.overrideAccess, false)
     const [config, rows] = configs[options.collection]
     if (!config.access.create({ req: req(options) })) throw new APIError('Denied', 403)
     const row = await config.hooks.beforeChange[0]({ req: req(options), operation: 'create', data: options.data })
@@ -52,6 +54,14 @@ fixture.payload = {
     for (const field of config.fields.filter(field => field.unique)) if (rows.some(saved => saved[field.name] === row[field.name])) throw new APIError('Duplicate', 409)
     rows.push({ id: `fixture-${rows.length + 1}`, ...row })
     return rows.at(-1)
+  },
+  async update(options) {
+    assert.equal(options.overrideAccess, false)
+    const [config, rows] = configs[options.collection]
+    const access = config.access.update({ req: req(options) })
+    const row = rows.find(row => row.id === options.id && access && matches(row, access === true ? {} : access))
+    if (!row) throw new APIError('Denied', 403)
+    return Object.assign(row, await config.hooks.beforeChange[0]({ req: req(options), operation: 'update', data: options.data }))
   },
 }
 
@@ -65,11 +75,12 @@ const issue = (raw, target, recipient, user = admin) => fixture.payload.create({
 
 test('development invite issuance, redemption, member roles and production isolation (in-memory Payload)', async t => {
   const previous = { ...process.env }
-  for (const key of ['NODE_ENV', 'MEMBER_DEV_INVITATIONS', 'MEMBER_EMAIL_VERIFICATION']) {
+  for (const key of ['NODE_ENV', 'MEMBER_DEV_INVITATIONS', 'MEMBER_DEV_FIXED_INVITATIONS', 'MEMBER_EMAIL_VERIFICATION']) {
     t.after(() => { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key] })
   }
   process.env.NODE_ENV = 'development'
   process.env.MEMBER_DEV_INVITATIONS = 'enabled'
+  delete process.env.MEMBER_DEV_FIXED_INVITATIONS
   delete process.env.MEMBER_EMAIL_VERIFICATION
 
   const offered = code(), employee = code(), expired = code()
@@ -128,4 +139,72 @@ test('development invite issuance, redemption, member roles and production isola
   }
   fixture.formal.push({ owner: alice.id, target: 'OFFERED' })
   assert.equal(await resolveMemberStatus(fixture.payload, { ...alice, _verified: true }), 'OFFERED')
+})
+
+test('fixed codes switch only the authenticated test account and are rejected in production', async t => {
+  const env = { ...process.env }
+  for (const key of ['NODE_ENV', 'MEMBER_DEV_INVITATIONS', 'MEMBER_DEV_FIXED_INVITATIONS', 'MEMBER_EMAIL_VERIFICATION']) {
+    t.after(() => { if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key] })
+  }
+  process.env.NODE_ENV = 'development'
+  delete process.env.MEMBER_DEV_INVITATIONS
+  delete process.env.MEMBER_EMAIL_VERIFICATION
+  delete process.env.MEMBER_DEV_FIXED_INVITATIONS
+  // Model profile data and local activity under the same existing account ID.
+  const account = { ...alice, id: 'fixed-test-account', name: 'Existing member', bio: 'Existing profile' }
+  const accountBefore = structuredClone(account)
+  const inviteHistoryBefore = structuredClone({ invites: fixture.invitations, claims: fixture.claims, formal: fixture.formal })
+  fixture.user = account
+  const claim = (code, extra = {}) => request({ action: 'claimInvite', code, ...extra })
+  assert.equal((await claim('shain')).status, 400)
+  process.env.MEMBER_DEV_FIXED_INVITATIONS = 'enabled'
+  fixture.user = null
+  assert.equal((await claim('shain')).status, 401)
+  fixture.user = account
+  assert.equal((await claim('shain', { owner: bob.id, target: 'OFFERED' })).status, 400)
+  assert.deepEqual(await (await request({ action: 'checkInvite', code: 'shain' })).json(), { ok: true, target: 'EMPLOYEE' })
+  assert.equal(fixture.fixed.length, 0)
+  assert.deepEqual(await (await claim('shain')).json(), { ok: true, target: 'EMPLOYEE' })
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'EMPLOYEE')
+  assert.equal(await resolveMemberStatus(fixture.payload, bob), 'CANDIDATE')
+  const rowId = fixture.fixed[0].id
+  const saved = fixture.fixed[0]
+  assert.equal((await claim('shain')).status, 200)
+  assert.equal(fixture.fixed.length, 1)
+  assert.strictEqual(fixture.fixed[0], saved)
+  await assert.rejects(fixture.payload.update({
+    collection: 'development-fixed-roles', overrideAccess: false, user: account, id: rowId,
+    data: { target: 'OFFERED' }, context: { devIntent: devFixedClaim.description, fixedCode: 'naiteisha' },
+  }), { status: 403 })
+  await assert.rejects(fixture.payload.update({
+    collection: 'development-fixed-roles', overrideAccess: false, user: bob, id: rowId,
+    data: { target: 'OFFERED' }, context: { devIntent: devFixedClaim, fixedCode: 'naiteisha' },
+  }), { status: 403 })
+  assert.deepEqual(await (await claim('naiteisha')).json(), { ok: true, target: 'OFFERED' })
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'OFFERED')
+  assert.deepEqual(fixture.fixed, [{ id: rowId, owner: account.id, target: 'OFFERED' }])
+  assert.deepEqual(account, accountBefore)
+  assert.deepEqual({ invites: fixture.invitations, claims: fixture.claims, formal: fixture.formal }, inviteHistoryBefore)
+  assert.equal(await resolveMemberStatus(fixture.payload, account, { includeDevelopment: false }), 'CANDIDATE')
+
+  delete process.env.MEMBER_DEV_FIXED_INVITATIONS
+  assert.equal((await claim('naiteisha')).status, 400)
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'CANDIDATE')
+  process.env.MEMBER_DEV_FIXED_INVITATIONS = 'enabled'
+  process.env.NODE_ENV = 'production'
+  // Even if both flags are accidentally supplied, the read/write paths are closed.
+  process.env.MEMBER_DEV_INVITATIONS = 'enabled'
+  const reads = fixture.devReads
+  for (const code of ['shain', 'naiteisha']) {
+    assert.equal((await request({ action: 'checkInvite', code })).status, 400)
+    assert.equal((await claim(code)).status, 400)
+  }
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'CANDIDATE')
+  assert.equal(fixture.devReads, reads)
+  assert.deepEqual(fixture.fixed, [{ id: rowId, owner: account.id, target: 'OFFERED' }])
+
+  process.env.NODE_ENV = 'development'
+  process.env.MEMBER_EMAIL_VERIFICATION = 'required'
+  assert.equal((await claim('naiteisha')).status, 400)
+  assert.equal(await resolveMemberStatus(fixture.payload, account), 'CANDIDATE')
 })

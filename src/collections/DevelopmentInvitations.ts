@@ -1,7 +1,7 @@
 import { APIError } from 'payload'
 import type { Access, CollectionConfig, Field, PayloadRequest } from 'payload'
-import { developmentInvitationsEnabled } from '@/lib/member-auth-policy'
-import { devCodePattern, devInviteClaim, devInviteLookup, devStatusRead, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
+import { developmentFixedInvitationsEnabled, developmentInvitationsEnabled } from '@/lib/member-auth-policy'
+import { devCodePattern, devFixedClaim, devInviteClaim, devInviteLookup, devStatusRead, fixedInviteTarget, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
 import { resolveMemberStatus } from '@/lib/member-status'
 
 const staff: Access = ({ req }) => developmentInvitationsEnabled() && req.user?.collection === 'admins'
@@ -9,6 +9,36 @@ const deny: Access = () => false
 const admin = { group: '開発用 · 仮招待', hidden: () => !developmentInvitationsEnabled() }
 const target: Field = { name: 'target', label: '対象区分', type: 'select', required: true, options: [{ label: '内定者', value: 'OFFERED' }, { label: '社員', value: 'EMPLOYEE' }] }
 const member = (req: PayloadRequest) => req.user?.collection === 'users' && req.user.email && !req.user.withdrawnAt ? req.user : null
+const fixedWrite = (req: PayloadRequest) => developmentFixedInvitationsEnabled() && req.context.devIntent === devFixedClaim ? member(req) : null
+
+export const DevelopmentFixedRoles: CollectionConfig = {
+  slug: 'development-fixed-roles',
+  admin: { hidden: true },
+  access: {
+    create: ({ req }) => !!fixedWrite(req),
+    read: ({ req }) => {
+      const user = member(req)
+      return developmentFixedInvitationsEnabled() && req.context.devIntent === devStatusRead && user ? { owner: { equals: user.id } } : false
+    },
+    update: ({ req }) => {
+      const user = fixedWrite(req)
+      return user ? { owner: { equals: user.id } } : false
+    },
+    delete: deny,
+  },
+  fields: [
+    { name: 'owner', type: 'relationship', relationTo: 'users', required: true, unique: true, maxDepth: 0, access: { create: () => false, update: () => false } },
+    { ...target, access: { create: () => false, update: () => false } },
+  ],
+  hooks: {
+    beforeChange: [({ req }) => {
+      const user = fixedWrite(req)
+      const role = fixedInviteTarget(req.context.fixedCode)
+      if (!user || !role) throw new APIError('仮招待コードを利用できません。', 403)
+      return { owner: user.id, target: role }
+    }],
+  },
+}
 
 export const DevelopmentInvitations: CollectionConfig = {
   slug: 'development-invitations',
@@ -82,7 +112,7 @@ export const DevelopmentInviteClaims: CollectionConfig = {
         context: { devIntent: devInviteLookup }, where: { codeDigest: { equals: digest } },
       })
       if (!invite || invite.id !== data.invitation || inviteProblem(invite, user.email ?? '')) throw new APIError('仮招待コードは無効です。', 403)
-      const status = await resolveMemberStatus(req.payload, user, { req })
+      const status = await resolveMemberStatus(req.payload, user, { req, includeFixed: false })
       if (memberRank[invite.target] <= memberRank[status]) throw new APIError('現在の区分からは切り替えられません。', 409)
       return { invitation: invite.id, owner: user.id, target: invite.target, ownerTarget: JSON.stringify([user.id, invite.target]) }
     }],
