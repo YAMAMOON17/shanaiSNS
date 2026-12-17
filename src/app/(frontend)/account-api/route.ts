@@ -4,9 +4,9 @@ import type { Where } from 'payload'
 import { digest } from '@/collections/Members'
 import { getMemberPayload, memberAuth } from '@/lib/app-auth'
 import { mailLink } from '@/lib/member-mail'
-import { memberView } from '@/lib/member-records'
-import { developmentMemberSignup, developmentRegistration, memberOperation } from '@/lib/member-auth-policy'
-import type { MemberStatus } from '@/lib/member-view'
+import { developmentInvitationsEnabled, developmentMemberSignup, developmentRegistration, memberOperation } from '@/lib/member-auth-policy'
+import { devCodePattern, devInviteClaim, devInviteLookup, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
+import { resolveMemberStatus } from '@/lib/member-status'
 import type { User } from '@/payload-types'
 
 const ok = (extra: object = {}) => Response.json({ ok: true, ...extra }, { headers: { 'Cache-Control': 'no-store' } })
@@ -80,6 +80,41 @@ export async function POST(request: Request) {
     const user = await memberAuth.current()
     if (action === 'checkInvite' || action === 'claimInvite') {
       const code = str('code').trim()
+      if (Object.keys(data).some(key => !['action', 'code'].includes(key))) return fail('招待フォームにない項目が含まれています。')
+      if (devCodePattern.test(code)) {
+        if (!developmentInvitationsEnabled()) return fail('招待コードが無効です。')
+        if (!user?.email || user.withdrawnAt) return fail('仮招待コードを利用するには、先に登録・ログインしてください。', 401)
+        const codeDigest = hashDevelopmentCode(code)
+        const access = { user, overrideAccess: false as const, context: { devIntent: devInviteLookup } }
+        const { docs: [invite] } = await payload.find({
+          ...access, collection: 'development-invitations', where: { codeDigest: { equals: codeDigest } },
+          select: { target: true, recipient: true, expiresAt: true }, depth: 0, limit: 1,
+        })
+        if (!invite) return fail('仮招待コードが無効です。発行した管理者にご確認ください。')
+        const issue = inviteProblem(invite, user.email)
+        if (issue === 'recipient') return fail('招待の宛先と、ログイン中のメールアドレスが一致しません。', 403)
+        if (issue === 'expired') return fail('この仮招待コードは期限切れです。')
+        const used = await payload.count({ ...access, collection: 'development-invite-claims', where: { invitation: { equals: invite.id } } })
+        if (used.totalDocs) return fail('この仮招待コードは使用済みです。', 409)
+        if (memberRank[invite.target] <= memberRank[await resolveMemberStatus(payload, user)]) return fail('現在と同じ、または以前の区分には切り替えられません。', 409)
+        if (action === 'claimInvite') {
+          try {
+            await payload.create({
+              collection: 'development-invite-claims', overrideAccess: false, user, depth: 0,
+              context: { devIntent: devInviteClaim, devCodeDigest: codeDigest },
+              data: { invitation: invite.id, owner: user.id, target: invite.target, ownerTarget: JSON.stringify([user.id, invite.target]) },
+            })
+          } catch (error) {
+            // The uniqueness constraint is the final arbiter when requests race.
+            const consumed = await payload.count({ ...access, collection: 'development-invite-claims', where: { invitation: { equals: invite.id } } })
+            const status = typeof error === 'object' && error && 'status' in error ? error.status : undefined
+            if (consumed.totalDocs || error instanceof ValidationError || status === 409) return fail('この仮招待コードは使用済みか、すでに区分が切り替わっています。', 409)
+            if (status === 403) return fail('仮招待コードが無効です。', 403)
+            throw error
+          }
+        }
+        return ok({ target: invite.target })
+      }
       if (!/^[a-zA-Z0-9_-]{24,96}$/.test(code)) return fail('招待コードが無効です。人事から届いたコードを確認してください。')
       if (action === 'claimInvite' && !user) return fail('先にログインしてください。', 401)
       if (action === 'claimInvite' && user?._verified !== true) return fail('招待コードを連携するには、メール認証済みのアカウントでログインしてください。', 403)
@@ -90,9 +125,8 @@ export async function POST(request: Request) {
       if (used.totalDocs) return fail('この招待コードは使用済みです。', 409)
       if (user && user.email?.toLowerCase() !== invite.recipient) return fail('招待の宛先と、ログイン中のメールアドレスが一致しません。', 403)
       if (user) {
-        const status = (await memberView(user)).status
-        const rank: Record<MemberStatus, number> = { CANDIDATE: 0, OFFERED: 1, EMPLOYEE: 2 }
-        if (rank[invite.target] <= rank[status]) return fail('現在と同じ、または以前の区分には切り替えられません。', 409)
+        const status = await resolveMemberStatus(payload, user, { includeDevelopment: false })
+        if (memberRank[invite.target] <= memberRank[status]) return fail('現在と同じ、または以前の区分には切り替えられません。', 409)
         if (action === 'claimInvite') {
           try {
             await payload.create({ collection: 'invitation-claims', overrideAccess: false, user, depth: 0, context: { inviteClaim: true }, data: { invitation: invite.id, owner: user.id, target: invite.target, ownerTarget: `${user.id}:${invite.target}` } })

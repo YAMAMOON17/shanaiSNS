@@ -99,7 +99,7 @@ export default function Account({ step, user, developmentSignup = false }: { ste
       case 'password': location.replace('/account/login?done=password'); return
       case 'emailConfirm': location.replace('/account/login?done=email'); return
       case 'checkInvite': setTarget(result.target ?? null); if (!user) rememberCode(String(values.code).trim()); break
-      case 'claimInvite': rememberCode(''); location.replace(user?.onboarded ? '/#home' : '/account/profile'); return
+      case 'claimInvite': rememberCode(''); location.replace(user?.onboarded || developmentSignup ? '/#home' : '/account/profile'); return
       case 'verify': case 'reset': history.replaceState(null, '', location.pathname); setToken(''); setMessage(action === 'verify' ? 'メール認証が完了しました。ログインしてください。' : 'パスワードを再設定しました。'); break
       case 'forgot': setMessage('対象のアカウントがある場合は、再設定リンクが届きます。迷惑メールフォルダもご確認ください。'); break
       case 'emailStart': setMessage('新しいメールアドレスに確認リンクを送信しました。'); break
@@ -109,6 +109,7 @@ export default function Account({ step, user, developmentSignup = false }: { ste
   const form = (action: string) => (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const values = Object.fromEntries(new FormData(event.currentTarget))
+    if (action === 'checkInvite') { void run(action, { code: values.code }); return }
     void run(action, { ...values, ...(action !== 'register' && { token }), terms: values.terms === 'on', privacy: values.privacy === 'on' })
   }
   const submit = (label: string) => <button className={`${accountButton} w-full`} disabled={busy}>{busy ? '処理中…' : label}</button>

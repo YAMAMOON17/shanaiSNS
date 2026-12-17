@@ -29,6 +29,7 @@ registerHooks({
     if (['@/lib/member-mail', '@/lib/member-records'].includes(specifier)) {
       return { shortCircuit: true, url: source('export const mailLink = () => ""; export const memberView = () => ({ status: "CANDIDATE" })') }
     }
+    if (specifier === './member-auth-policy' || specifier === './dev-invitation-policy') return next(`${specifier}.ts`, context)
     if (specifier.startsWith('@/')) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context)
     return next(specifier, context)
   },

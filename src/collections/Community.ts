@@ -1,7 +1,7 @@
 import { APIError } from 'payload'
 import type { Access, CollectionBeforeChangeHook, CollectionConfig, Field, PayloadRequest, Where } from 'payload'
 import { acceptsMemberAction, adminTransition, directoryVisibility, eligibleScopes, isCommunityAccount, kinds, memberTransition, membershipPair, participation } from '@/lib/community-policy'
-import type { MemberStatus } from '@/lib/member-view'
+import { resolveMemberStatus } from '@/lib/member-status'
 import { developmentMemberSignup } from '@/lib/member-auth-policy'
 
 const staff: Access = ({ req }) => req.user?.collection === 'admins'
@@ -59,13 +59,12 @@ export const CommunityAffiliations: CollectionConfig = {
 
 async function eligibility(req: PayloadRequest, user: Actor | null | undefined = req.user): Promise<Where | false> {
   if (user?.collection !== 'users' || !isCommunityAccount(user, developmentMemberSignup())) return false
-  const [claims, affiliations] = await Promise.all([
-    user._verified === true ? req.payload.find({ ...opts(req, user), collection: 'invitation-claims', limit: 2, where: { owner: { equals: user.id } } }) : { docs: [] },
+  const [status, affiliations] = await Promise.all([
+    resolveMemberStatus(req.payload, user, { req }),
     req.payload.find({ ...policyOpts(req, user), collection: 'community-affiliations', limit: 1, where: { user: { equals: user.id } } }),
   ])
   const affiliation = affiliations.docs[0]
   if (affiliation?.state === 'suspended') return false
-  const status: MemberStatus = claims.docs.some(d => d.target === 'EMPLOYEE') ? 'EMPLOYEE' : claims.docs.some(d => d.target === 'OFFERED') ? 'OFFERED' : 'CANDIDATE'
   const department = affiliation?.state === 'approved' ? relate(affiliation.department) : undefined
   const cohort = affiliation?.state === 'approved' ? relate(affiliation.cohort) : undefined
   const [departmentActive, cohortActive] = await Promise.all([

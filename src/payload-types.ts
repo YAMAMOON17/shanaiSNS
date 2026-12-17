@@ -169,13 +169,19 @@ export interface Config {
     communities: Community;
     'community-affiliations': CommunityAffiliation;
     'community-members': CommunityMember;
+    'development-invitations': DevelopmentInvitation;
+    'development-invite-claims': DevelopmentInviteClaim;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
     'payload-migrations': PayloadMigration;
     'payload-llm-instructions': PayloadLlmInstruction;
   };
-  collectionsJoins: {};
+  collectionsJoins: {
+    'development-invitations': {
+      redemptions: 'development-invite-claims';
+    };
+  };
   collectionsSelect: {
     admins: AdminsSelect<false> | AdminsSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
@@ -189,6 +195,8 @@ export interface Config {
     communities: CommunitiesSelect<false> | CommunitiesSelect<true>;
     'community-affiliations': CommunityAffiliationsSelect<false> | CommunityAffiliationsSelect<true>;
     'community-members': CommunityMembersSelect<false> | CommunityMembersSelect<true>;
+    'development-invitations': DevelopmentInvitationsSelect<false> | DevelopmentInvitationsSelect<true>;
+    'development-invite-claims': DevelopmentInviteClaimsSelect<false> | DevelopmentInviteClaimsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -637,6 +645,77 @@ export interface CommunityMember {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "development-invitations".
+ */
+export interface DevelopmentInvitation {
+  id: string;
+  target: 'OFFERED' | 'EMPLOYEE';
+  recipient?: string | null;
+  expiresAt: string;
+  /**
+   * 分離された開発環境でのみ使用してください。開発用の生成コマンドで作ったコードを入力します。
+   */
+  issuanceCode?: string | null;
+  codeDigest: string;
+  redemptions?: {
+    docs?: (string | DevelopmentInviteClaim)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "development-invite-claims".
+ */
+export interface DevelopmentInviteClaim {
+  id: string;
+  invitation: string | DevelopmentInvitation;
+  owner: string | User;
+  target: 'OFFERED' | 'EMPLOYEE';
+  ownerTarget: string;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -706,6 +785,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'community-members';
         value: string | CommunityMember;
+      } | null)
+    | ({
+        relationTo: 'development-invitations';
+        value: string | DevelopmentInvitation;
+      } | null)
+    | ({
+        relationTo: 'development-invite-claims';
+        value: string | DevelopmentInviteClaim;
       } | null);
   globalSlug?: string | null;
   user:
@@ -1022,6 +1109,36 @@ export interface CommunityMembersSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "development-invitations_select".
+ */
+export interface DevelopmentInvitationsSelect<T extends boolean = true> {
+  target?: T;
+  recipient?: T;
+  expiresAt?: T;
+  issuanceCode?: T;
+  codeDigest?: T;
+  redemptions?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "development-invite-claims_select".
+ */
+export interface DevelopmentInviteClaimsSelect<T extends boolean = true> {
+  invitation?: T;
+  owner?: T;
+  target?: T;
+  ownerTarget?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -1115,7 +1232,9 @@ export interface CollectionQueryWidget {
       | 'cohorts'
       | 'communities'
       | 'community-affiliations'
-      | 'community-members';
+      | 'community-members'
+      | 'development-invitations'
+      | 'development-invite-claims';
     where?:
       | {
           [k: string]: unknown;
@@ -1151,6 +1270,8 @@ export interface ActivityWidget {
           | 'communities'
           | 'community-affiliations'
           | 'community-members'
+          | 'development-invitations'
+          | 'development-invite-claims'
         )[]
       | null;
   };

@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { registerHooks } from 'node:module'
+import { test } from 'node:test'
+import { APIError } from 'payload'
+
+const fixture = { user: null, invitations: [], claims: [], formal: [], devReads: 0 }
+globalThis.devInviteFixture = fixture
+const stub = code => ({ shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(code)}` })
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === '@/lib/app-auth') return stub('export const getMemberPayload = async () => globalThis.devInviteFixture.payload; export const memberAuth = { current: () => globalThis.devInviteFixture.user };')
+    if (specifier === '@/lib/member-mail') return stub('export const mailLink = () => ""')
+    if (specifier === './member-auth-policy' || specifier === './dev-invitation-policy') return next(`${specifier}.ts`, context)
+    if (specifier.startsWith('@/')) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context)
+    return next(specifier, context)
+  },
+})
+
+const { POST } = await import('../src/app/(frontend)/account-api/route.ts')
+const { DevelopmentInvitations, DevelopmentInviteClaims } = await import('../src/collections/DevelopmentInvitations.ts')
+const { resolveMemberStatus } = await import('../src/lib/member-status.ts')
+const { devInviteClaim, hashDevelopmentCode } = await import('../src/lib/dev-invitation-policy.ts')
+const { developmentInvitationsEnabled } = await import('../src/lib/member-auth-policy.ts')
+
+const admin = { id: 'administrator', collection: 'admins' }
+const alice = { id: 'alice', collection: 'users', email: 'alice@example.invalid', _verified: false }
+const bob = { id: 'bob', collection: 'users', email: 'bob@example.invalid', _verified: false }
+const code = () => `dev.${randomBytes(32).toString('base64url')}`
+const configs = {
+  'development-invitations': [DevelopmentInvitations, fixture.invitations],
+  'development-invite-claims': [DevelopmentInviteClaims, fixture.claims],
+  'invitation-claims': [{ access: { read: () => true } }, fixture.formal],
+}
+const matches = (row, where = {}) => Object.entries(where).every(([key, cond]) => row[key] === cond.equals)
+const req = ({ user, context = {} }) => ({ user, context, payload: fixture.payload })
+fixture.payload = {
+  async find(options) {
+    assert.equal(options.overrideAccess, false)
+    const [config, rows] = configs[options.collection]
+    if (options.collection.startsWith('development-')) fixture.devReads++
+    const read = await config.access.read({ req: req(options) })
+    if (!read) throw new APIError('Denied', 403)
+    return { docs: rows.filter(row => matches(row, read === true ? {} : read) && matches(row, options.where)) }
+  },
+  async count(options) { return { totalDocs: (await this.find(options)).docs.length } },
+  async create(options) {
+    const [config, rows] = configs[options.collection]
+    if (!config.access.create({ req: req(options) })) throw new APIError('Denied', 403)
+    const row = await config.hooks.beforeChange[0]({ req: req(options), operation: 'create', data: options.data })
+    // Mimic the schema's atomic constraints; the real DB is not used by this test.
+    for (const field of config.fields.filter(field => field.unique)) if (rows.some(saved => saved[field.name] === row[field.name])) throw new APIError('Duplicate', 409)
+    rows.push({ id: `fixture-${rows.length + 1}`, ...row })
+    return rows.at(-1)
+  },
+}
+
+const request = data => POST(new Request('http://fixture.invalid/account-api', {
+  method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Community-Request': '1' }, body: JSON.stringify(data),
+}))
+const issue = (raw, target, recipient, user = admin) => fixture.payload.create({
+  collection: 'development-invitations', overrideAccess: false, user,
+  data: { issuanceCode: raw, target, recipient, expiresAt: new Date(Date.now() + 60_000).toISOString() },
+})
+
+test('development invite issuance, redemption, member roles and production isolation (in-memory Payload)', async t => {
+  const previous = { ...process.env }
+  for (const key of ['NODE_ENV', 'MEMBER_DEV_INVITATIONS', 'MEMBER_EMAIL_VERIFICATION']) {
+    t.after(() => { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key] })
+  }
+  process.env.NODE_ENV = 'development'
+  process.env.MEMBER_DEV_INVITATIONS = 'enabled'
+  delete process.env.MEMBER_EMAIL_VERIFICATION
+
+  const offered = code(), employee = code(), expired = code()
+  await assert.rejects(issue(offered, 'OFFERED', null, alice), { status: 403 })
+  const created = await issue(offered, 'OFFERED', ' ALICE@EXAMPLE.INVALID ')
+  assert.equal(created.codeDigest, hashDevelopmentCode(offered))
+  assert.ok(!JSON.stringify(created).includes(offered))
+  assert.equal(created.recipient, alice.email)
+  const employeeInvite = await issue(employee, 'EMPLOYEE', null)
+  await issue(expired, 'OFFERED', null)
+  fixture.invitations.at(-1).expiresAt = new Date(0).toISOString()
+
+  assert.equal((await request({ action: 'claimInvite', code: offered })).status, 401)
+  fixture.user = bob
+  assert.equal((await request({ action: 'claimInvite', code: offered })).status, 403)
+  await assert.rejects(fixture.payload.find({ user: bob, overrideAccess: false, collection: 'development-invitations' }), { status: 403 })
+  fixture.user = alice
+  assert.equal(await resolveMemberStatus(fixture.payload, alice), 'CANDIDATE')
+  assert.equal((await request({ action: 'claimInvite', code: expired })).status, 400)
+  assert.equal((await request({ action: 'claimInvite', code: offered, owner: bob.id, target: 'EMPLOYEE' })).status, 400)
+  assert.deepEqual(await (await request({ action: 'checkInvite', code: offered })).json(), { ok: true, target: 'OFFERED' })
+  assert.equal(fixture.claims.length, 0)
+  assert.deepEqual(await (await request({ action: 'claimInvite', code: offered })).json(), { ok: true, target: 'OFFERED' })
+  assert.equal(fixture.claims[0].owner, alice.id)
+  assert.equal(await resolveMemberStatus(fixture.payload, alice), 'OFFERED')
+  assert.equal((await request({ action: 'claimInvite', code: offered })).status, 409)
+
+  // Even an internal call cannot set the owner or role from submitted fields.
+  const claimData = await DevelopmentInviteClaims.hooks.beforeChange[0]({
+    operation: 'create', data: { invitation: employeeInvite.id, owner: bob.id, target: 'OFFERED' },
+    req: req({ user: alice, context: { devIntent: devInviteClaim, devCodeDigest: hashDevelopmentCode(employee) } }),
+  })
+  assert.equal(claimData.owner, alice.id)
+  assert.equal(claimData.target, 'EMPLOYEE')
+
+  const parallel = await Promise.all([1, 2].map(() => request({ action: 'claimInvite', code: employee })))
+  assert.deepEqual(parallel.map(response => response.status).sort(), [200, 409])
+  assert.equal(fixture.claims.filter(row => row.invitation === employeeInvite.id).length, 1)
+  assert.equal(await resolveMemberStatus(fixture.payload, alice), 'EMPLOYEE')
+  assert.equal(await resolveMemberStatus(fixture.payload, bob), 'CANDIDATE')
+
+  for (const [environment, flag, verification] of [
+    ['production', 'enabled', 'optional'],
+    ['development', '', 'optional'],
+    ['development', 'enabled', 'required'],
+  ]) {
+    process.env.NODE_ENV = environment
+    process.env.MEMBER_DEV_INVITATIONS = flag
+    process.env.MEMBER_EMAIL_VERIFICATION = verification
+    assert.equal(developmentInvitationsEnabled(), false)
+    const lastReads = fixture.devReads
+    assert.equal((await request({ action: 'claimInvite', code: offered })).status, 400)
+    assert.equal(await resolveMemberStatus(fixture.payload, alice), 'CANDIDATE')
+    await assert.rejects(issue(code(), 'EMPLOYEE', null), { status: 403 })
+    assert.equal(fixture.devReads, lastReads)
+  }
+  fixture.formal.push({ owner: alice.id, target: 'OFFERED' })
+  assert.equal(await resolveMemberStatus(fixture.payload, { ...alice, _verified: true }), 'OFFERED')
+})
