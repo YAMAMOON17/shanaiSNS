@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
-import { APIError } from 'payload'
+import { APIError, ValidationError } from 'payload'
 
 const fixture = { user: null, invitations: [], claims: [], formal: [], fixed: [], devReads: 0 }
 globalThis.devInviteFixture = fixture
 const stub = code => ({ shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(code)}` })
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '@/lib/app-auth') return stub('export const getMemberPayload = async () => globalThis.devInviteFixture.payload; export const memberAuth = { current: () => globalThis.devInviteFixture.user };')
+    if (specifier === '@/lib/app-auth') return stub('export const getMemberPayload = async () => globalThis.devInviteFixture.payload; export const memberAuth = { current: () => { if (globalThis.devInviteFixture.sessionError) throw globalThis.devInviteFixture.sessionError; return globalThis.devInviteFixture.user; } };')
     if (specifier === '@/lib/member-mail') return stub('export const mailLink = () => ""')
     if (specifier === './member-auth-policy' || specifier === './dev-invitation-policy') return next(`${specifier}.ts`, context)
     if (specifier.startsWith('@/')) return next(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context)
@@ -142,6 +142,7 @@ test('development invite issuance, redemption, member roles and production isola
 })
 
 test('fixed codes switch only the authenticated test account and are rejected in production', async t => {
+  t.mock.method(console, 'error', () => {})
   const env = { ...process.env }
   for (const key of ['NODE_ENV', 'MEMBER_DEV_INVITATIONS', 'MEMBER_DEV_FIXED_INVITATIONS', 'MEMBER_EMAIL_VERIFICATION']) {
     t.after(() => { if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key] })
@@ -207,4 +208,104 @@ test('fixed codes switch only the authenticated test account and are rejected in
   process.env.MEMBER_EMAIL_VERIFICATION = 'required'
   assert.equal((await claim('naiteisha')).status, 400)
   assert.equal(await resolveMemberStatus(fixture.payload, account), 'CANDIDATE')
+})
+
+test('fixed claim diagnostics are allowlisted and preserve the original owner conflict', async t => {
+  const env = { ...process.env }
+  const originalUser = fixture.user
+  const originalPayload = fixture.payload
+  t.after(() => {
+    fixture.user = originalUser
+    fixture.payload = originalPayload
+    delete fixture.sessionError
+    for (const key of ['NODE_ENV', 'MEMBER_DEV_FIXED_INVITATIONS', 'MEMBER_EMAIL_VERIFICATION']) {
+      if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key]
+    }
+  })
+  process.env.NODE_ENV = 'development'
+  delete process.env.MEMBER_EMAIL_VERIFICATION
+  const records = []
+  const capture = message => records.push(JSON.parse(message))
+  t.mock.method(console, 'error', capture)
+  t.mock.method(console, 'warn', capture)
+  const sensitive = 'fixture-owner-id shain cookie-secret jwt-secret password-secret SELECT private_request_body'
+  const row = { id: 'fixture-row', target: 'OFFERED' }
+  const claim = () => request({ action: 'claimInvite', code: 'shain' })
+  const ownerConflict = Object.assign(new Error(sensitive), {
+    code: '23505', constraint: 'development_fixed_roles_owner_id_idx', detail: sensitive,
+  })
+  fixture.user = { ...alice, id: 'fixture-owner-id' }
+  delete process.env.MEMBER_DEV_FIXED_INVITATIONS
+  assert.equal((await claim()).status, 400)
+  assert.equal(records.at(-1).stage, 'code_revalidation')
+  process.env.MEMBER_DEV_FIXED_INVITATIONS = 'enabled'
+  fixture.sessionError = new APIError(sensitive, 403)
+  assert.equal((await claim()).status, 503)
+  assert.equal(records.at(-1).stage, 'session')
+  assert.equal(records.at(-1).error.status, 403)
+  delete fixture.sessionError
+
+  let reads = 0
+  fixture.payload = {
+    async find() { reads++; throw Object.assign(new Error(sensitive), { code: '42P01' }) },
+    async create() { assert.fail('Unexpected create') },
+    async update() { assert.fail('Unexpected update') },
+  }
+  assert.equal((await claim()).status, 503)
+  assert.equal(records.at(-1).stage, 'owner_lookup')
+  assert.deepEqual(records.at(-1).error.codes, ['42P01'])
+
+  for (const error of [
+    new APIError(sensitive, 409),
+    Object.assign(new Error(sensitive), { code: '23505', constraint: 'unrelated_owner_idx' }),
+    new ValidationError({ collection: 'development-fixed-roles', errors: [
+      { path: 'owner', message: sensitive }, { path: 'target', message: sensitive }, { path: sensitive, message: sensitive },
+    ] }),
+  ]) {
+    reads = 0
+    fixture.payload.find = async () => { reads++; return { docs: [] } }
+    fixture.payload.create = async () => { throw error }
+    assert.equal((await claim()).status, 503)
+    assert.equal(reads, 1)
+    assert.equal(records.at(-1).stage, 'create')
+    assert.equal(records.at(-1).error.ownerUnique, false)
+  }
+  assert.deepEqual(records.at(-1).error.validationFields, ['owner', 'target'])
+
+  reads = 0
+  fixture.payload.create = async () => { throw new Error(sensitive, { cause: ownerConflict }) }
+  fixture.payload.find = async () => {
+    if (++reads === 1) return { docs: [] }
+    throw new APIError(sensitive, 403)
+  }
+  assert.equal((await claim()).status, 503)
+  assert.equal(records.at(-1).stage, 'conflict_lookup')
+  assert.equal(records.at(-1).error.status, 403)
+  assert.equal(records.at(-1).initialCreateError.ownerUnique, true)
+  assert.deepEqual(records.at(-1).initialCreateError.codes, ['23505'])
+
+  reads = 0
+  fixture.payload.find = async () => ({ docs: ++reads === 1 ? [] : [row] })
+  fixture.payload.update = async () => { throw new APIError(sensitive, 400) }
+  assert.equal((await claim()).status, 503)
+  assert.equal(records.at(-1).stage, 'update')
+  assert.equal(records.at(-1).initialCreateError.ownerUnique, true)
+  assert.equal(records.at(-1).httpStatus, 503)
+
+  reads = 0
+  fixture.payload.create = async () => { throw new ValidationError({
+    collection: 'development-fixed-roles', errors: [{ path: 'owner', message: 'Value must be unique' }],
+  }) }
+  fixture.payload.update = async () => {}
+  assert.equal((await claim()).status, 200)
+  assert.equal(reads, 2)
+  assert.equal(records.at(-1).reason, 'owner_conflict_recovered')
+  assert.equal(records.at(-1).httpStatus, 200)
+
+  const serialized = JSON.stringify(records)
+  for (const value of sensitive.split(' ')) assert.equal(serialized.includes(value), false)
+  const logCount = records.length
+  process.env.NODE_ENV = 'production'
+  assert.equal((await claim()).status, 400)
+  assert.equal(records.length, logCount)
 })

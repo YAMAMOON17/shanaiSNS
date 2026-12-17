@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { ValidationError } from 'payload'
+import { en } from '@payloadcms/translations/languages/en'
+import { ja } from '@payloadcms/translations/languages/ja'
+import { APIError, ValidationError } from 'payload'
 import type { Where } from 'payload'
 import { digest } from '@/collections/Members'
 import { getMemberPayload, memberAuth } from '@/lib/app-auth'
@@ -14,6 +16,50 @@ const fail = (error: string, status = 400) => Response.json({ ok: false, error }
 const validEmail = (email: string) => email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 const inviteLookup = { inviteLookup: true }
 const registrationFields = new Set(['action', 'email', 'password', 'confirmation', 'name', 'terms', 'privacy'])
+const fixedRoles = 'development-fixed-roles'
+const uniqueMessages = new Set([en.translations.error.valueMustBeUnique, ja.translations.error.valueMustBeUnique])
+const ownerConstraints = new Set([
+  'development_fixed_roles_owner_idx', 'development_fixed_roles_owner_id_idx',
+  'development_fixed_roles_owner_key', 'development_fixed_roles_owner_id_key',
+])
+const diagnosticCodes = new Set(['23505', '23503', '23502', '42P01', '42703', '42501', '40001', '40P01', '57014', '08006', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND'])
+type FixedClaimStage = 'code_revalidation' | 'session' | 'owner_lookup' | 'create' | 'update' | 'conflict_lookup'
+
+function errorChain(error: unknown) {
+  const chain: Record<string, unknown>[] = []
+  while (error && typeof error === 'object' && chain.length < 5) {
+    const entry = error as Record<string, unknown>
+    if (chain.includes(entry)) break
+    chain.push(entry)
+    error = entry.cause
+  }
+  return chain
+}
+
+function fixedClaimError(error: unknown) {
+  const chain = errorChain(error)
+  const validation = chain.find(entry => entry instanceof ValidationError) as ValidationError | undefined
+  const status = chain.map(entry => entry.status).find(status => typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599)
+  const codes = [...new Set(chain.flatMap(({ code }) => typeof code === 'string' && diagnosticCodes.has(code) ? [code] : []))]
+  const ownerUnique = chain.some(({ code, constraint }) => code === '23505' && typeof constraint === 'string' && ownerConstraints.has(constraint))
+    || !!(validation?.data.collection === fixedRoles && validation.data.errors.length === 1
+      && validation.data.errors.every(field => field.path === 'owner' && uniqueMessages.has(field.message)))
+  const validationFields = ['owner', 'target'].filter(path => validation?.data.errors.some(field => field.path === path))
+  const kind = validation ? 'ValidationError' : error instanceof APIError ? 'APIError' : error instanceof TypeError ? 'TypeError' : error instanceof Error ? 'Error' : 'Unknown'
+  return { kind, status, codes, validationFields, ownerUnique }
+}
+
+function logFixedClaim(stage: FixedClaimStage, httpStatus: number, details: {
+  reason?: 'disabled' | 'no_session' | 'owner_conflict_recovered'
+  error?: ReturnType<typeof fixedClaimError>
+  initialCreateError?: ReturnType<typeof fixedClaimError>
+}) {
+  if (process.env.NODE_ENV !== 'development') return
+  // Never log the exception, request, session or any free-form error text.
+  const record = { event: 'fixed_invite_claim', stage, httpStatus, ...details }
+  if (httpStatus >= 400) console.error(JSON.stringify(record))
+  else console.warn(JSON.stringify(record))
+}
 
 export async function POST(request: Request) {
   if (request.headers.get('x-community-request') !== '1' || request.headers.get('sec-fetch-site') === 'cross-site') return fail('操作を受け付けられません。', 403)
@@ -29,33 +75,54 @@ export async function POST(request: Request) {
   const strongPassword = () => password.length >= 10 && password.length <= 128 && password === str('confirmation')
   const inviteAction = action === 'checkInvite' || action === 'claimInvite'
   const code = inviteAction ? str('code').trim() : ''
+  let fixedClaimStage: FixedClaimStage | undefined
+  let initialCreateError: ReturnType<typeof fixedClaimError> | undefined
   try {
     if (inviteAction && Object.keys(data).some(key => !['action', 'code'].includes(key))) return fail('招待フォームにない項目が含まれています。')
     const fixedTarget = fixedInviteTarget(code)
     if (fixedTarget) {
-      if (!developmentFixedInvitationsEnabled()) return fail('招待コードが無効です。')
+      if (action === 'claimInvite') fixedClaimStage = 'code_revalidation'
+      if (!developmentFixedInvitationsEnabled()) {
+        if (fixedClaimStage) logFixedClaim(fixedClaimStage, 400, { reason: 'disabled' })
+        return fail('招待コードが無効です。')
+      }
+      if (fixedClaimStage) fixedClaimStage = 'session'
       const user = await memberAuth.current()
-      if (!user?.email || user.withdrawnAt) return fail('仮招待コードを利用するには、先にログインしてください。', 401)
+      if (!user?.email || user.withdrawnAt) {
+        if (fixedClaimStage) logFixedClaim(fixedClaimStage, 401, { reason: 'no_session' })
+        return fail('仮招待コードを利用するには、先にログインしてください。', 401)
+      }
       if (action === 'claimInvite') {
+        fixedClaimStage = 'owner_lookup'
         const payload = await getMemberPayload()
-        const options = { collection: 'development-fixed-roles' as const, user, overrideAccess: false as const, depth: 0 }
+        const options = { collection: fixedRoles, user, overrideAccess: false, depth: 0 } as const
         const findExisting = async () => (await payload.find({
           ...options, context: { devIntent: devStatusRead }, where: { owner: { equals: user.id } }, limit: 1,
         })).docs[0]
         const context = { devIntent: devFixedClaim, fixedCode: code }
-        const existing = await findExisting()
-        if (existing) {
-          if (existing.target !== fixedTarget) await payload.update({ ...options, id: existing.id, context, data: { target: fixedTarget } })
-        } else {
+        let existing = await findExisting()
+        if (!existing) {
+          fixedClaimStage = 'create'
           try {
             await payload.create({ ...options, context, data: { owner: user.id, target: fixedTarget } })
           } catch (error) {
-            // A simultaneous first claim may have created the user's unique row.
-            const concurrent = await findExisting()
-            if (!concurrent) throw error
-            if (concurrent.target !== fixedTarget) await payload.update({ ...options, id: concurrent.id, context, data: { target: fixedTarget } })
+            const diagnostic = fixedClaimError(error)
+            if (!diagnostic.ownerUnique) throw error
+            initialCreateError = diagnostic
+            fixedClaimStage = 'conflict_lookup'
+            existing = await findExisting()
+            if (!existing) {
+              fixedClaimStage = 'create'
+              initialCreateError = undefined
+              throw error
+            }
           }
         }
+        if (existing && existing.target !== fixedTarget) {
+          fixedClaimStage = 'update'
+          await payload.update({ ...options, id: existing.id, context, data: { target: fixedTarget } })
+        }
+        if (initialCreateError) logFixedClaim(fixedClaimStage, 200, { reason: 'owner_conflict_recovered', initialCreateError })
       }
       return ok({ target: fixedTarget })
     }
@@ -211,6 +278,7 @@ export async function POST(request: Request) {
     }
     return fail('操作を確認してください。')
   } catch (error) {
+    if (fixedClaimStage) logFixedClaim(fixedClaimStage, 503, { error: fixedClaimError(error), initialCreateError })
     const kind = error instanceof Error ? error.constructor.name : ''
     if (action === 'login') return fail(kind === 'UnverifiedEmail' ? 'メールが未認証です。認証メールのリンクを開いてください。' : 'ログインできませんでした。入力内容やアカウントの状態を確認してください。', 401)
     if (action === 'verify' || action === 'reset') return fail('リンクが無効か、すでに使用済みです。', 400)
