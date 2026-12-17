@@ -1,7 +1,7 @@
 import { APIError } from 'payload'
 import type { Access, CollectionConfig, Field, PayloadRequest } from 'payload'
 import { developmentFixedInvitationsEnabled, developmentInvitationsEnabled } from '@/lib/member-auth-policy'
-import { devCodePattern, devFixedClaim, devInviteClaim, devInviteLookup, devStatusRead, fixedInviteTarget, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
+import { devCodePattern, devFixedClaim, devFixedRead, devInviteClaim, devInviteLookup, devStatusRead, fixedInviteTarget, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
 import { resolveMemberStatus } from '@/lib/member-status'
 
 const staff: Access = ({ req }) => developmentInvitationsEnabled() && req.user?.collection === 'admins'
@@ -18,7 +18,7 @@ export const DevelopmentFixedRoles: CollectionConfig = {
     create: ({ req }) => !!fixedWrite(req),
     read: ({ req }) => {
       const user = member(req)
-      return developmentFixedInvitationsEnabled() && req.context.devIntent === devStatusRead && user ? { owner: { equals: user.id } } : false
+      return developmentFixedInvitationsEnabled() && req.context.devIntent === devFixedRead && user ? { owner: { equals: user.id } } : false
     },
     update: ({ req }) => {
       const user = fixedWrite(req)

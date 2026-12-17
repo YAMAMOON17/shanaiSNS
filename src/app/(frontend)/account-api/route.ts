@@ -7,7 +7,7 @@ import { digest } from '@/collections/Members'
 import { getMemberPayload, memberAuth } from '@/lib/app-auth'
 import { mailLink } from '@/lib/member-mail'
 import { developmentFixedInvitationsEnabled, developmentInvitationsEnabled, developmentMemberSignup, developmentRegistration, memberOperation } from '@/lib/member-auth-policy'
-import { devCodePattern, devFixedClaim, devInviteClaim, devInviteLookup, devStatusRead, fixedInviteTarget, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
+import { devCodePattern, devFixedClaim, devFixedRead, devInviteClaim, devInviteLookup, fixedInviteTarget, hashDevelopmentCode, inviteProblem, memberRank } from '@/lib/dev-invitation-policy'
 import { resolveMemberStatus } from '@/lib/member-status'
 import type { User } from '@/payload-types'
 
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
         const payload = await getMemberPayload()
         const options = { collection: fixedRoles, user, overrideAccess: false, depth: 0 } as const
         const findExisting = async () => (await payload.find({
-          ...options, context: { devIntent: devStatusRead }, where: { owner: { equals: user.id } }, limit: 1,
+          ...options, context: { devIntent: devFixedRead }, where: { owner: { equals: user.id } }, limit: 1,
         })).docs[0]
         const context = { devIntent: devFixedClaim, fixedCode: code }
         let existing = await findExisting()

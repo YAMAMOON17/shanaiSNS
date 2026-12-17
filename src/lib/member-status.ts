@@ -2,7 +2,7 @@ import type { Payload, PayloadRequest } from 'payload'
 import type { User } from '@/payload-types'
 import type { MemberStatus } from './member-view'
 import { developmentFixedInvitationsEnabled, developmentInvitationsEnabled } from './member-auth-policy'
-import { devStatusRead } from './dev-invitation-policy'
+import { devFixedRead, devStatusRead } from './dev-invitation-policy'
 
 export async function resolveMemberStatus(payload: Payload, user: User, options: { req?: PayloadRequest; includeDevelopment?: boolean; includeFixed?: boolean } = {}): Promise<MemberStatus> {
   const query = { overrideAccess: false as const, user, depth: 0, limit: 2, where: { owner: { equals: user.id } } }
@@ -11,7 +11,7 @@ export async function resolveMemberStatus(payload: Payload, user: User, options:
   if (options.includeDevelopment !== false && options.includeFixed !== false && developmentFixedInvitationsEnabled() && user.email && !user.withdrawnAt) {
     const { docs: [fixed] } = await payload.find({
       ...query, ...withReq(), collection: 'development-fixed-roles', limit: 1,
-      context: { devIntent: devStatusRead }, select: { target: true },
+      context: { devIntent: devFixedRead }, select: { target: true },
     })
     if (fixed) return fixed.target
   }
