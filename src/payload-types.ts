@@ -171,6 +171,7 @@ export interface Config {
     'community-members': CommunityMember;
     'development-invitations': DevelopmentInvitation;
     'development-invite-claims': DevelopmentInviteClaim;
+    'development-fixed-roles': DevelopmentFixedRole;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -197,6 +198,7 @@ export interface Config {
     'community-members': CommunityMembersSelect<false> | CommunityMembersSelect<true>;
     'development-invitations': DevelopmentInvitationsSelect<false> | DevelopmentInvitationsSelect<true>;
     'development-invite-claims': DevelopmentInviteClaimsSelect<false> | DevelopmentInviteClaimsSelect<true>;
+    'development-fixed-roles': DevelopmentFixedRolesSelect<false> | DevelopmentFixedRolesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -716,6 +718,35 @@ export interface DevelopmentInviteClaim {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "development-fixed-roles".
+ */
+export interface DevelopmentFixedRole {
+  id: string;
+  owner: string | User;
+  target: 'OFFERED' | 'EMPLOYEE' | 'CANDIDATE';
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: string | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: string | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -793,6 +824,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'development-invite-claims';
         value: string | DevelopmentInviteClaim;
+      } | null)
+    | ({
+        relationTo: 'development-fixed-roles';
+        value: string | DevelopmentFixedRole;
       } | null);
   globalSlug?: string | null;
   user:
@@ -1132,6 +1167,18 @@ export interface DevelopmentInviteClaimsSelect<T extends boolean = true> {
   owner?: T;
   target?: T;
   ownerTarget?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "development-fixed-roles_select".
+ */
+export interface DevelopmentFixedRolesSelect<T extends boolean = true> {
+  owner?: T;
+  target?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
